@@ -1,0 +1,137 @@
+package ir.ghabz.app
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.takahirom.roborazzi.captureRoboImage
+import androidx.compose.runtime.*
+import ir.ghabz.app.core.*
+import ir.ghabz.app.data.Store
+import ir.ghabz.app.out.Report
+import ir.ghabz.app.ui.*
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.time.LocalDate
+import java.time.ZoneId
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], application = android.app.Application::class, qualifiers = "fa-w400dp-h880dp-xhdpi")
+class ScreenTest {
+    @get:Rule val rule = createComposeRule()
+    private val today = LocalDate.of(2026, 12, 31)
+    private val now = today.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    private val day = 86_400_000L
+    private var state by mutableStateOf(sample())
+    private val nav = Nav({}, {}, { f -> state = f(state) }, {})
+
+    private fun sample(): AppState {
+        var s = AppState(settings = Settings(buildingName = "ساختمان یاس", monthlyCharge = 5_000_000))
+        s = s.copy(
+            units = s.units.mapIndexed { i, u ->
+                u.copy(resident = if (i == 2) "خانوادهٔ نمونه" else "", ids = BillType.entries.filter { (i + it.ordinal) % 5 != 4 }.associateWith { "9${it.ordinal}00${100 + i}00" })
+            },
+            common = s.common.copy(ids = mapOf(BillType.WATER to "77001100", BillType.POWER to "77001101")),
+        )
+        fun add(u: String, t: BillType, a: Long, due: Long, ago: Long = 5, paid: Boolean = false, use: Double? = null) {
+            s = Engine.addBill(s, Bill("$u-$t-$ago", u, t, a, today.toEpochDay() + due, "9174639504124", "12908197", use, now - ago * day, if (paid) now - (ago - 2) * day else null,
+                "قبض ${t.fa} شما صادر شد\nشناسه قبض: 9174639504124\nمبلغ: 129,000 ریال", "Tavanir"))
+        }
+        for (k in 1..5L) add("u3", BillType.POWER, 800_000 + k * 90_000, -60 * k + 10, 60 * k + 5, true, 200.0 + 11 * k)
+        add("u3", BillType.POWER, 1_850_000, 6, use = 420.0); add("u3", BillType.WATER, 640_000, -3); add("u3", BillType.GAS, 300_000, 9, paid = true)
+        add("u8", BillType.GAS, 2_430_000, 2); add("u11", BillType.PHONE, 215_000, 12); add("u12", BillType.WATER, 990_000, -8)
+        add(COMMON_ID, BillType.POWER, 7_560_000, 4)
+        s = s.copy(inbox = listOf(InboxItem("i", "قبض گاز\nشناسه قبض: 2050327604613\nمبلغ 450,000 ریال", "Gas", now, InboxItem.Reason.UNKNOWN_ID, null, BillType.GAS)))
+        return Engine.issueCharge(s, today)
+    }
+
+    private fun shot(name: String, dark: Boolean = false, route: () -> String) {
+        rule.setContent { GhabzTheme(dark) { androidx.compose.material3.Surface { Screen(route(), state, nav, true, today) } } }
+        rule.onRoot().captureRoboImage("build/shots/$name.png")
+    }
+
+    @Test fun home() {
+        shot("home") { "home" }
+        rule.onNodeWithContentDescription("واحد ۳", substring = true).assertHasClickAction()
+        rule.onNodeWithContentDescription("کم و زیاد کردن واحدها").performClick()
+        rule.onNodeWithText("افزودن طبقه").performClick()
+        assertEquals(14, state.units.size)
+        rule.onNodeWithContentDescription("افزودن واحد به طبقهٔ 6").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("حذف واحد ۱۱").performClick()
+        rule.onNodeWithText("حذف واحد").performClick()
+        assertEquals(14, state.units.size); assertNull(state.unit("u11"))
+        rule.onRoot().captureRoboImage("build/shots/home-edit.png")
+    }
+
+    @Test fun homeEnd() {
+        rule.setContent { GhabzTheme(false) { Home(state, nav, false, today) } }
+        rule.onNodeWithText("پرداخت‌نشده").performScrollTo()
+        rule.onRoot().captureRoboImage("build/shots/home-end.png")
+    }
+
+    @Test @Config(qualifiers = "fa-w320dp-h640dp-xhdpi", fontScale = 1.3f)
+    fun homeSmall() { state = Engine.addUnit(Engine.addUnit(state, 6), 6); shot("home-small") { "home" } }
+
+    @Test fun unit() {
+        shot("unit") { "unit:u3" }
+        rule.onAllNodesWithText("پرداخت شد")[0].performClick()
+        assertEquals(Status.PAID, Engine.status(state, Engine.current(state, "u3", BillType.WATER)!!, today))
+    }
+
+    @Test fun unitDark() = shot("unit-dark", true) { "unit:u3" }
+    @Test fun slot() = shot("slot") { "slot:u3:POWER" }
+    @Test fun billCommon() = shot("bill-common") { "bill:common-POWER-5" }
+    @Test fun inbox() = shot("inbox") { "inbox" }
+    @Test fun charges() = shot("charges") { "charges" }
+    @Test fun settings() = shot("settings") { "settings" }
+
+    @Test fun assignFromInbox() {
+        shot("inbox2") { "inbox" }
+        rule.onNodeWithText("انتخاب واحد").performClick()
+        rule.onNodeWithText("واحد ۷").performClick()
+        rule.onNodeWithText("ثبت").performClick()
+        assertTrue(state.inbox.isEmpty())
+        assertEquals(450_000L, Engine.current(state, "u7", BillType.GAS)!!.amount)
+    }
+
+    @Test fun editRejectsDuplicateId() {
+        shot("edit") { "edit:u4" }
+        rule.onNodeWithText("شناسه آب").performTextReplacement(state.unit("u3")!!.ids[BillType.WATER]!!)
+        rule.onNodeWithText("ذخیره").performClick()
+        rule.onNodeWithText("این شناسه برای آب واحد ۳ ثبت شده است").assertExists()
+        rule.onNodeWithText("شناسه آب").performTextReplacement("۵۵۵۵۶۶۶۶")
+        rule.onNodeWithText("ذخیره").performClick()
+        assertEquals("55556666", state.unit("u4")!!.ids[BillType.WATER])
+    }
+
+    @Test fun manualBill() {
+        shot("form") { "form:u5:WATER:" }
+        rule.onNodeWithText("مبلغ").performTextInput("۱۲۳۰۰۰")
+        rule.onNodeWithText("مهلت پرداخت (اختیاری)").performTextInput("1405/13/01")
+        rule.onNodeWithText("ذخیره").performClick()
+        assertNull(Engine.current(state, "u5", BillType.WATER))
+        rule.onNodeWithText("مهلت پرداخت (اختیاری)").performTextReplacement("1405/11/01")
+        rule.onNodeWithText("ذخیره").performClick()
+        assertEquals(1_230_000L, Engine.current(state, "u5", BillType.WATER)!!.amount)
+    }
+
+    @Test fun storeRoundTripAndPdf() {
+        val c = ApplicationProvider.getApplicationContext<android.content.Context>()
+        assertEquals(state, Store.decode(Store.encode(state)))
+        assertThrows(Exception::class.java) { Store.decode("{\"version\":9}") }
+        for (u in listOf(null, "u3")) {
+            val pages = ArrayList<android.graphics.Bitmap>()
+            Report.draw(c, state, u, today) {
+                pages += android.graphics.Bitmap.createBitmap(1190, 1684, android.graphics.Bitmap.Config.ARGB_8888)
+                android.graphics.Canvas(pages.last()).apply { drawColor(-1); scale(2f, 2f) }
+            }
+            java.io.File("build/shots").mkdirs()
+            java.io.File("build/shots/pdf-${u ?: "all"}.png").outputStream().use { pages[0].compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+}

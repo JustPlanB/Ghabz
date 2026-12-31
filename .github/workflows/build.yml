@@ -1,0 +1,38 @@
+name: build
+on:
+  push: { branches: [main], tags: ['v*'] }
+  pull_request:
+permissions: { contents: write }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: تست‌ها
+        run: ./gradlew testDebugUnitTest
+      # بدون کلید (مثل PR از فورک) فقط نسخهٔ debug ساخته می‌شود
+      - name: کلید امضا
+        id: key
+        env:
+          B64: ${{ secrets.GHABZ_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$B64" ]; then echo "$B64" | base64 -d > "$RUNNER_TEMP/ghabz.jks"; echo "ok=1" >> "$GITHUB_OUTPUT"; fi
+      - name: ساخت نسخهٔ نصب
+        if: steps.key.outputs.ok == '1'
+        env:
+          GHABZ_KEYSTORE: ${{ runner.temp }}/ghabz.jks
+          GHABZ_KEYSTORE_PASSWORD: ${{ secrets.GHABZ_KEYSTORE_PASSWORD }}
+        run: ./gradlew assembleRelease && cp app/build/outputs/apk/release/app-release.apk ghabz.apk
+      - name: ساخت debug
+        if: steps.key.outputs.ok != '1'
+        run: ./gradlew assembleDebug && cp app/build/outputs/apk/debug/app-debug.apk ghabz-debug.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: ghabz, path: ghabz*.apk }
+      - name: انتشار
+        if: startsWith(github.ref, 'refs/tags/v') && steps.key.outputs.ok == '1'
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && gh release upload "$GITHUB_REF_NAME" ghabz.apk --clobber || gh release create "$GITHUB_REF_NAME" ghabz.apk --title "Ghabz $GITHUB_REF_NAME"

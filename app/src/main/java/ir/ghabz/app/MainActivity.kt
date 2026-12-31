@@ -1,0 +1,131 @@
+package ir.ghabz.app
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.*
+import androidx.activity.compose.*
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.*
+import androidx.compose.ui.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import ir.ghabz.app.core.*
+import ir.ghabz.app.data.Store
+import ir.ghabz.app.sms.Sms
+import ir.ghabz.app.ui.*
+import kotlinx.coroutines.*
+import java.time.LocalDate
+
+class MainActivity : ComponentActivity() {
+    private var granted by mutableStateOf(false)
+    private var today by mutableStateOf(LocalDate.now())
+    private var target by mutableStateOf<String?>(null)
+    private var note by mutableStateOf<String?>(null)
+
+    private val ask = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        granted = Sms.granted(this)
+        if (granted) rescan(true)
+        else if (!shouldShowRequestPermissionRationale(Manifest.permission.READ_SMS)) {
+            // گوشی دیگر پنجرهٔ اجازه را نشان نمی‌دهد؛ تنها راه، صفحهٔ تنظیمات برنامه است
+            note = "اجازهٔ پیامک را از بخش مجوزها روشن کنید"
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        }
+    }
+
+    private fun askSms() = ask.launch(buildList {
+        add(Manifest.permission.READ_SMS); add(Manifest.permission.RECEIVE_SMS)
+        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+    }.toTypedArray())
+
+    private fun rescan(tell: Boolean) {
+        lifecycleScope.launch {
+            val n = withContext(Dispatchers.IO) { runCatching { Sms.scanYear(applicationContext) } }
+            if (tell) note = n.fold({ if (it > 0) "${Fa.digits("$it")} قبض تازه ثبت شد" else "قبض تازه‌ای پیدا نشد" }, { "خواندن پیامک‌ها انجام نشد" })
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (savedInstanceState == null) target = intent.getStringExtra("open")
+        if (Store.loadFailed) note = "دادهٔ برنامه خوانده نشد. از تنظیمات، پشتیبان را بازگردانی کنید."
+        setContent {
+            val s by Store.state.collectAsStateWithLifecycle()
+            GhabzTheme {
+                Root(s, granted, today, target, { target = null }, note, { note = null }, ::askSms, ::rescan, { note = it })
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        target = intent.getStringExtra("open")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        today = LocalDate.now()
+        granted = Sms.granted(this)
+        lifecycleScope.launch(Dispatchers.IO) {
+            if (Sms.granted(applicationContext)) runCatching { Sms.catchUp(applicationContext) }
+            Store.update { Engine.issueCharge(it, LocalDate.now()) }
+        }
+    }
+}
+
+@Composable
+fun Root(
+    s: AppState, granted: Boolean, today: LocalDate, target: String?, targetDone: () -> Unit, note: String?, noteDone: () -> Unit,
+    askSms: () -> Unit, rescan: (Boolean) -> Unit, message: (String) -> Unit,
+) {
+    var stack by rememberSaveable(stateSaver = listSaver({ it }, { it })) { mutableStateOf(listOf("home")) }
+    val holder = rememberSaveableStateHolder()
+    val nav = remember {
+        Nav({ if (stack.last() != it) stack = stack + it }, { if (stack.size > 1) { holder.removeState("${stack.size}${stack.last()}"); stack = stack.dropLast(1) } },
+            { f -> runCatching { Store.update(f) }.onFailure { message("ذخیره نشد؛ حافظهٔ گوشی را بررسی کنید") } }, message, askSms, rescan)
+    }
+    LaunchedEffect(target) { if (target != null) { stack = listOf("home", if (target == "inbox") "inbox" else "unit:$target"); targetDone() } }
+    BackHandler(stack.size > 1) { nav.back() }
+    val snack = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(note) { if (note != null) { val n = note; noteDone(); snack.currentSnackbarData?.dismiss(); scope.launch { snack.showSnackbar(n) } } }
+
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Box {
+            AnimatedContent(stack, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "page", contentKey = { "${it.size}${it.last()}" }) { st ->
+                holder.SaveableStateProvider("${st.size}${st.last()}") { Screen(st.last(), s, nav, granted, today) }
+            }
+            SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+        }
+    }
+}
+
+@Composable
+fun Screen(route: String, s: AppState, nav: Nav, granted: Boolean, today: LocalDate) {
+    val a = route.split(":")
+    val unit = a.getOrNull(1)?.let(s::unit)
+    when (a[0]) {
+        "home" -> Home(s, nav, granted, today)
+        "unit" -> if (unit != null) UnitScreen(s, unit, nav, today) else Gone(nav)
+        "edit" -> if (unit != null) UnitEditScreen(s, unit, nav, granted) else Gone(nav)
+        "slot" -> if (unit != null) SlotScreen(s, unit, BillType.valueOf(a[2]), nav, today) else Gone(nav)
+        "bill" -> s.bills.find { it.id == a[1] }?.let { BillScreen(s, it, nav, today) } ?: Gone(nav)
+        "form" -> if (unit != null) BillForm(s, unit, BillType.valueOf(a[2]), s.bills.find { it.id == a[3] }, a.getOrNull(4)?.let { i -> s.inbox.find { it.id == i } }, nav) else Gone(nav)
+        "inbox" -> InboxScreen(s, nav)
+        "charges" -> ChargesScreen(s, nav, today)
+        "settings" -> SettingsScreen(s, nav, granted, today)
+        "payapp" -> PayAppScreen(s, nav)
+    }
+}
+
+/** موردی که صفحه‌اش باز بود دیگر وجود ندارد */
+@Composable
+private fun Gone(nav: Nav) = Page("پیدا نشد", nav) { Text("این مورد حذف شده است.") }
