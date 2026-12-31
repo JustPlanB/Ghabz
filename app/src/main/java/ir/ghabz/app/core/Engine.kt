@@ -81,7 +81,7 @@ object Engine {
     }
 
     // ---------- پیامک ----------
-    private fun hash(text: String): String =
+    internal fun hash(text: String): String =
         java.security.MessageDigest.getInstance("SHA-256").digest(Fa.normalize(text).trim().toByteArray())
             .take(12).joinToString("") { "%02x".format(it) }
 
@@ -211,6 +211,7 @@ object Engine {
             mine.entries.find { it.key != t && it.value == i }?.let { return t to "${it.key.fa} همین واحد" }
             for (o in s.allUnits) if (o.id != u.id) for ((ot, oi) in o.ids)
                 if (SmsParser.cleanId(oi).trimStart('0') == i) return t to "${ot.fa} ${o.name}"
+            s.foreignIds[i]?.let { return t to it }
         }
         return null
     }

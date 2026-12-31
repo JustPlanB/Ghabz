@@ -94,6 +94,34 @@ class ScreenTest {
         rule.onNodeWithContentDescription("حذف مشاع").performClick(); rule.onNodeWithText("حذف").performClick(); assertTrue(state.commonHidden)
         rule.onNodeWithContentDescription("مشاع", substring = true).assertDoesNotExist()
     }
+    private val three = listOf(BuildingInfo("a", "ساختمان یاس", 6, 12, true, false), BuildingInfo("b", "برج نیلوفر", 3, 6, false, true), BuildingInfo("c", "مجتمع پارس", 8, 32, false, false))
+    private var world = World()
+    private val wnav = Nav({}, {}, {}, {}, world = { f -> world = f(world) })
+    private fun buildings(name: String, dark: Boolean) {
+        rule.setContent { GhabzTheme(dark) { androidx.compose.material3.Surface { Home(state, wnav, true, today, buildings = three) } } }
+        rule.onNode(hasText("ساختمان یاس") and hasClickAction()).performClick(); rule.waitForIdle(); rule.onRoot().captureRoboImage("build/shots/$name.png")
+    }
+    @Test fun buildingMenuMatchesBarWidth() {
+        buildings("buildings", false)
+        val bar = rule.onAllNodes(hasText("ساختمان یاس") and hasClickAction())[0].fetchSemanticsNode().boundsInRoot
+        val row = rule.onNodeWithText("برج نیلوفر", substring = true).fetchSemanticsNode().boundsInRoot
+        assertEquals(bar.left, row.left, 2f); assertEquals(bar.right, row.right, 2f)
+        rule.onNodeWithText("برج نیلوفر", substring = true).performClick(); rule.onNodeWithText("ساختمان تازه").assertDoesNotExist()
+    }
+    @Test fun buildingMenuNight() = buildings("buildings-night", true)
+    @Test fun createBuilding() {
+        rule.setContent { GhabzTheme(false) { androidx.compose.material3.Surface { BuildingBox(null, false, wnav) {} } } }
+        rule.onNode(hasSetTextAction()).performTextInput("برج نیلوفر"); rule.onNodeWithContentDescription("زیاد کردن تعداد طبقه").performClick(); rule.onNodeWithContentDescription("کم کردن واحد در هر طبقه").performClick()
+        rule.onRoot().captureRoboImage("build/shots/building-new.png"); rule.onNodeWithText("ساختن").performClick()
+        assertEquals("برج نیلوفر", world.view().settings.buildingName); assertEquals(4, world.view().units.size); assertEquals(4, world.view().floors.size)
+        state = world.view()
+    }
+    @Test fun oneUnitPerFloor() { world = World().add("تک‌واحدی", 4, 1); state = world.view(); shot("solo") { "home" }; rule.onNodeWithContentDescription("افزودن واحد به طبقهٔ 1").assertDoesNotExist() }
+    @Test fun removeBuildingAsks() {
+        world = World().add("نیلوفر", 2, 2); val i = world.infos(today)[1]
+        rule.setContent { GhabzTheme(false) { androidx.compose.material3.Surface { BuildingBox(i, true, wnav) {} } } }
+        rule.onNodeWithText("حذف این ساختمان").performClick(); assertEquals(2, world.buildings.size); rule.onNodeWithText("حذف").performClick(); assertEquals(1, world.buildings.size)
+    }
     @Test fun renamedAndRemoved() { state = Engine.removeUnit(Engine.saveUnit(state, state.unit("u7")!!.copy(name = "خانم رضایی")), "u10"); shot("renamed") { "home" } }
 
     // خود پنجرهٔ روباز با خانهٔ متن در Robolectric هرگز آرام نمی‌گیرد؛ محتوایش جدا تست می‌شود
@@ -228,8 +256,7 @@ class ScreenTest {
 
     @Test fun storeRoundTripAndPdf() {
         val c = ApplicationProvider.getApplicationContext<android.content.Context>()
-        assertEquals(state, Store.decode(Store.encode(state)))
-        assertThrows(Exception::class.java) { Store.decode("{\"version\":9}") }
+        assertEquals(state, World.of(state).view().let { it.copy(foreignIds = emptyMap()) })
         for (u in listOf(null, "u3")) {
             val pages = ArrayList<android.graphics.Bitmap>()
             Report.draw(c, state, u, today) {

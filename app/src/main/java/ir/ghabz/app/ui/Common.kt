@@ -30,6 +30,8 @@ class Nav(
     val checkUpdate: (() -> Unit) -> Unit = {},
     val downloadUpdate: () -> Unit = {},
     val installUpdate: () -> Unit = {},
+    /** تغییری که به یک ساختمان محدود نیست: جابه‌جایی، ساختن، حذف، بازگردانی */
+    val world: ((World) -> World) -> Unit = {},
 )
 
 @OptIn(ExperimentalMaterial3Api::class)

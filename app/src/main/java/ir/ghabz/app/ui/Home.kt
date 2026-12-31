@@ -1,6 +1,7 @@
 package ir.ghabz.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
@@ -45,7 +46,7 @@ private val dueColor = Color(0xFFEE9A4D)
 private val lateColor = Color(0xFFDC635C)
 
 @Composable
-fun Home(s: AppState, nav: Nav, smsGranted: Boolean, today: LocalDate, up: UpdateState = UpdateState(), menuOpen: Boolean = false, updateOpen: Boolean = false) {
+fun Home(s: AppState, nav: Nav, smsGranted: Boolean, today: LocalDate, up: UpdateState = UpdateState(), buildings: List<BuildingInfo> = emptyList(), menuOpen: Boolean = false, updateOpen: Boolean = false) {
     val c = LocalContext.current
     val drawer = rememberDrawerState(if (menuOpen) DrawerValue.Open else DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -58,6 +59,12 @@ fun Home(s: AppState, nav: Nav, smsGranted: Boolean, today: LocalDate, up: Updat
     var origin by remember { mutableStateOf(Offset.Zero) }
     fun hold(u: AptUnit, at: Rect, tile: Dp, perRow: Int) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); held = Held(u, at, tile, perRow) }
     BackHandler(drawer.isOpen) { close() }
+    val list = buildings.ifEmpty { listOf(BuildingInfo(World.FIRST, s.settings.buildingName, s.floors.size, s.units.size, true, false)) }
+    var bar by remember { mutableStateOf(Rect.Zero) }
+    var choosing by remember { mutableStateOf(false) }
+    var form by remember { mutableStateOf<BuildingForm?>(null) }
+    // پشت منوی ساختمان‌ها و باکس ساختن، صفحه محو می‌شود (اندروید ۱۲ به بالا)
+    val blur by animateDpAsState(if (choosing || form != null) 7.dp else 0.dp, label = "blur")
 
     // صفحه راست‌چین است، پس منو از راست باز می‌شود؛ با دکمه یا کشیدن به چپ
     ModalNavigationDrawer(
@@ -69,8 +76,8 @@ fun Home(s: AppState, nav: Nav, smsGranted: Boolean, today: LocalDate, up: Updat
         },
     ) {
         Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
-        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).systemBarsPadding().padding(horizontal = 10.dp)) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxSize().blur(blur).background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).systemBarsPadding().padding(horizontal = 10.dp)) {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 val dot = s.inbox.isNotEmpty() || up.release != null
                 IconButton({ scope.launch { drawer.open() } }) {
                     Box {
@@ -78,7 +85,7 @@ fun Home(s: AppState, nav: Nav, smsGranted: Boolean, today: LocalDate, up: Updat
                         if (dot) Box(Modifier.align(Alignment.TopEnd).offset(3.dp, (-1).dp).size(10.dp).background(lateColor, RoundedCornerShape(50)))
                     }
                 }
-                Text(s.settings.buildingName, Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                BuildingBar(s.settings.buildingName, false, Modifier.weight(1f).onGloballyPositioned { bar = Rect(it.positionInRoot(), it.size.toSize()) }) { choosing = true }
             }
             if (!smsGranted) Notice {
                 Text("برای ثبت خودکار قبض‌ها، اجازهٔ خواندن پیامک لازم است. پیامک‌ها از گوشی بیرون نمی‌روند.", style = MaterialTheme.typography.bodyMedium)
@@ -109,9 +116,11 @@ fun Home(s: AppState, nav: Nav, smsGranted: Boolean, today: LocalDate, up: Updat
             }
             Legend()
         }
+        if (choosing) BuildingMenu(list, s.settings.buildingName, bar, origin, { choosing = false }, { id -> choosing = false; nav.world { it.switch(id) } }, { choosing = false; form = BuildingForm(null) }) { choosing = false; form = BuildingForm(it) }
         held?.let { h -> HoldLayer(s, h, origin, today, { held = null }, { held = null; nav.go("edit:${h.unit.id}") }) { held = null; removing = h.unit } }
         }
     }
+    form?.let { BuildingDialog(it.edit, list.size > 1, nav) { form = null } }
     removing?.let { ConfirmRemove(it, nav) { removing = null } }
     if (showUpdate && up.release != null) UpdateBox(up, nav) { showUpdate = false }
 }
@@ -167,7 +176,8 @@ private fun Floor(
     s: AppState, floor: Int, today: LocalDate, line: Color, tile: Dp, width: Dp, open: (String) -> Unit, hold: (AptUnit, Rect, Dp, Int) -> Unit, fill: (Hole) -> Unit, add: () -> Unit,
 ) {
     val cells = s.floorCells(floor)
-    val n = cells.size.coerceAtLeast(2)
+    // ساختمانی که هر طبقه‌اش یک واحد دارد، خانهٔ خالی اضافه نمی‌خواهد
+    val n = cells.size.coerceAtLeast(if (s.floors.any { s.floorCells(it).size > 1 }) 2 else 1)
     val perRow = (((width - LINE * (n - 1)) / n - PAD * 2 + GAP + .5.dp) / (tile + GAP)).toInt().coerceIn(1, 5)
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         repeat(n) { i ->

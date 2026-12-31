@@ -75,10 +75,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) target = intent.getStringExtra("open")
+        if (savedInstanceState == null) openFrom(intent)
         if (Store.loadFailed) note = "دادهٔ برنامه خوانده نشد. از منو، پشتیبان را بازگردانی کنید."
         setContent {
             val s by Store.state.collectAsStateWithLifecycle()
+            val w by Store.world.collectAsStateWithLifecycle()
             val up by Updater.state.collectAsStateWithLifecycle()
             val dark = when (s.settings.theme) { ThemeMode.DAY -> false; ThemeMode.NIGHT -> true; ThemeMode.SYSTEM -> isSystemInDarkTheme() }
             // نوار بالا و دکمه‌های پایین اندروید زمینهٔ ثابت دارند، با تم برنامه هماهنگ‌اند و برنامه واردشان نمی‌شود
@@ -87,14 +88,20 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(style, style)
             }
             GhabzTheme(dark) {
-                Root(s, granted, today, target, { target = null }, note, { note = null }, ::askSms, ::rescan, { note = it }, up, ::checkUpdate, ::downloadUpdate, ::installUpdate)
+                Root(s, granted, today, target, { target = null }, note, { note = null }, ::askSms, ::rescan, { note = it }, up, ::checkUpdate, ::downloadUpdate, ::installUpdate, remember(w, today) { w.infos(today) })
             }
         }
     }
 
+    /** اعلان، ساختمان خودش را باز می‌کند */
+    private fun openFrom(i: Intent) {
+        i.getStringExtra("building")?.let { b -> runCatching { Store.updateWorld { it.switch(b) } } }
+        target = i.getStringExtra("open")
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        target = intent.getStringExtra("open")
+        openFrom(intent)
     }
 
     override fun onResume() {
@@ -103,7 +110,7 @@ class MainActivity : ComponentActivity() {
         granted = Sms.granted(this)
         lifecycleScope.launch(Dispatchers.IO) {
             if (Sms.granted(applicationContext)) runCatching { Sms.catchUp(applicationContext) }
-            Store.update { Engine.issueCharge(it, LocalDate.now()) }
+            Store.updateWorld { w -> w.each { Engine.issueCharge(it, LocalDate.now()) } }
             Updater.check(false)
         }
     }
@@ -119,13 +126,14 @@ private fun Modifier.safeDrawingPaddingBars() = windowInsetsPadding(WindowInsets
 fun Root(
     s: AppState, granted: Boolean, today: LocalDate, target: String?, targetDone: () -> Unit, note: String?, noteDone: () -> Unit,
     askSms: () -> Unit, rescan: (Boolean) -> Unit, message: (String) -> Unit,
-    up: UpdateState = UpdateState(), checkUpdate: (() -> Unit) -> Unit = {}, downloadUpdate: () -> Unit = {}, installUpdate: () -> Unit = {},
+    up: UpdateState = UpdateState(), checkUpdate: (() -> Unit) -> Unit = {}, downloadUpdate: () -> Unit = {}, installUpdate: () -> Unit = {}, buildings: List<BuildingInfo> = emptyList(),
 ) {
     var stack by rememberSaveable(stateSaver = listSaver({ it }, { it })) { mutableStateOf(listOf("home")) }
     val holder = rememberSaveableStateHolder()
     val nav = remember {
         Nav({ if (stack.last() != it) stack = stack + it }, { if (stack.size > 1) { holder.removeState("${stack.size}${stack.last()}"); stack = stack.dropLast(1) } },
-            { f -> runCatching { Store.update(f) }.onFailure { message("ذخیره نشد؛ حافظهٔ گوشی را بررسی کنید") } }, message, askSms, rescan, checkUpdate, downloadUpdate, installUpdate)
+            { f -> runCatching { Store.update(f) }.onFailure { message("ذخیره نشد؛ حافظهٔ گوشی را بررسی کنید") } }, message, askSms, rescan, checkUpdate, downloadUpdate, installUpdate,
+            { f -> runCatching { Store.updateWorld(f) }.onFailure { message("ذخیره نشد؛ حافظهٔ گوشی را بررسی کنید") } })
     }
     LaunchedEffect(target) { if (target != null) { stack = listOf("home", if (target == "inbox") "inbox" else "unit:$target"); targetDone() } }
     BackHandler(stack.size > 1) { nav.back() }
@@ -136,7 +144,7 @@ fun Root(
     Surface(Modifier.fillMaxSize().background(Color(if (LocalDark.current) BARS_DARK else BARS)).safeDrawingPaddingBars(), color = MaterialTheme.colorScheme.background) {
         Box {
             AnimatedContent(stack, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "page", contentKey = { "${it.size}${it.last()}" }) { st ->
-                holder.SaveableStateProvider("${st.size}${st.last()}") { Screen(st.last(), s, nav, granted, today, up) }
+                holder.SaveableStateProvider("${st.size}${st.last()}") { Screen(st.last(), s, nav, granted, today, up, buildings) }
             }
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
         }
@@ -144,13 +152,13 @@ fun Root(
 }
 
 @Composable
-fun Screen(route: String, s: AppState, nav: Nav, granted: Boolean, today: LocalDate, up: UpdateState = UpdateState()) {
+fun Screen(route: String, s: AppState, nav: Nav, granted: Boolean, today: LocalDate, up: UpdateState = UpdateState(), buildings: List<BuildingInfo> = emptyList()) {
     val a = route.split(":")
     val unit = a.getOrNull(1)?.let(s::unit)
     when (a[0]) {
-        "home" -> Home(s, nav, granted, today, up)
+        "home" -> Home(s, nav, granted, today, up, buildings)
         "units" -> UnitsScreen(s, nav)
-        "backup" -> BackupScreen(s, nav, today)
+        "backup" -> BackupScreen(nav, today)
         "unit" -> if (unit != null) UnitScreen(s, unit, nav, today) else Gone(nav)
         "edit" -> if (unit != null) UnitEditScreen(s, unit, nav, granted) else Gone(nav)
         "slot" -> if (unit != null) SlotScreen(s, unit, BillType.valueOf(a[2]), nav, today) else Gone(nav)

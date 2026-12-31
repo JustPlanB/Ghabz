@@ -219,7 +219,7 @@ class CoreTest {
 
     @Test fun oldDataGetsNumbersEvenIfRenamed() {
         val old = AppState().let { s -> s.copy(units = s.units.map { it.copy(no = null, name = if (it.id == "u12") "احمدی" else it.name) } + AptUnit("x-y", 7, "واحد ۱۴") + AptUnit("z", 7, "رضایی")) }
-        val s = ir.ghabz.app.data.Store.decode(ir.ghabz.app.data.Store.encode(old))
+        val s = ir.ghabz.app.data.Store.decode(ir.ghabz.app.data.Store.encode(World.of(old))).view()
         assertEquals(12, s.unit("u12")!!.no); assertEquals(14, s.unit("x-y")!!.no); assertEquals(13, s.unit("z")!!.no)
         assertEquals(s.units.size, s.units.map { it.no }.toSet().size)
     }

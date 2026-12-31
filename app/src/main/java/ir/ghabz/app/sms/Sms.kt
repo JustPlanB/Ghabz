@@ -18,9 +18,9 @@ object Sms {
         .all { c.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
     fun handle(c: Context, text: String, sender: String?, at: Long) {
-        var event: Event? = null
-        Store.update { s -> Engine.processSms(s, text, sender, at).also { event = it.second }.first }
-        event?.let { Notify.event(c, Store.state.value, it) }
+        var event: Pair<Event, String>? = null
+        Store.updateWorld { w -> w.processSms(text, sender, at).let { (n, e, id) -> event = e?.let { it to id }; n } }
+        event?.let { (e, id) -> Notify.event(c, Store.world.value, id, e) }
     }
 
     /**
@@ -38,21 +38,21 @@ object Sms {
             "${Telephony.Sms.DATE} >= ?", arrayOf(since.toString()), "${Telephony.Sms.DATE} ASC",
         )?.use { q -> while (q.moveToNext()) q.getString(0)?.let { rows += Triple(it, q.getString(1), q.getLong(2)) } }
             ?: return 0
-        val events = ArrayList<Event>()
-        Store.update { s0 ->
+        val events = ArrayList<Pair<Event, String>>()
+        Store.updateWorld { s0 ->
             events.clear()
             var s = s0
-            for ((t, a, d) in rows) Engine.processSms(s, t, a, d).let { (n, e) -> s = n; e?.let(events::add) }
+            for ((t, a, d) in rows) s.processSms(t, a, d).let { (n, e, id) -> s = n; e?.let { events += it to id } }
             s.copy(lastScan = started)
         }
-        if (notify) events.forEach { Notify.event(c, Store.state.value, it) }
-        return events.count { it is Event.NewBill }
+        if (notify) events.forEach { (e, id) -> Notify.event(c, Store.world.value, id, e) }
+        return events.count { it.first is Event.NewBill }
     }
 
     fun scanYear(c: Context) = scan(c, System.currentTimeMillis() - 365 * DAY, false)
 
     fun catchUp(c: Context) {
-        val last = Store.state.value.lastScan
+        val last = Store.world.value.lastScan
         if (last == 0L) scanYear(c) else scan(c, last - DAY, true)
     }
 

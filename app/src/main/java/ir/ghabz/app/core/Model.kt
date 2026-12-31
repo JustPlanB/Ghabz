@@ -82,6 +82,8 @@ data class InboxItem(
     val reason: Reason,
     val unitId: String? = null,
     val type: BillType? = null,
+    /** ساختمانی که واحدش شناخته شده؛ null یعنی ناشناس */
+    val building: String? = null,
 ) {
     @Serializable
     enum class Reason(val fa: String) {
@@ -132,6 +134,8 @@ data class AppState(
     val lastScan: Long = 0,
     val holes: List<Hole> = emptyList(),
     val commonHidden: Boolean = false,
+    /** شناسه‌های ساختمان‌های دیگر، فقط برای جلوگیری از تکرار (World.view پرش می‌کند) */
+    @kotlinx.serialization.Transient val foreignIds: Map<String, String> = emptyMap(),
 ) {
     val allUnits get() = if (commonHidden) units else units + common
     fun unit(id: String) = if (id == COMMON_ID) common.takeIf { !commonHidden } else units.find { it.id == id }

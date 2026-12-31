@@ -167,11 +167,11 @@ fun SettingsScreen(s: AppState, nav: Nav, smsGranted: Boolean) {
 }
 
 @Composable
-fun BackupScreen(s: AppState, nav: Nav, today: LocalDate) {
+fun BackupScreen(nav: Nav, today: LocalDate) {
     val c = LocalContext.current
-    var restore by remember { mutableStateOf<AppState?>(null) }
+    var restore by remember { mutableStateOf<World?>(null) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) runCatching { c.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(Store.encode(s).encodeToByteArray()) } }
+        if (uri != null) runCatching { c.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(Store.encode(Store.world.value).encodeToByteArray()) } }
             .onSuccess { nav.message("پشتیبان ذخیره شد") }.onFailure { nav.message("پشتیبان ذخیره نشد") }
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -181,7 +181,7 @@ fun BackupScreen(s: AppState, nav: Nav, today: LocalDate) {
     Page("پشتیبان و بازگردانی", nav) {
         Panel {
             Text("ذخیرهٔ پشتیبان", style = MaterialTheme.typography.titleMedium)
-            Hint("همهٔ واحدها، شناسه‌ها، قبض‌ها و متن پیامک‌های قبض در یک فایل ذخیره می‌شود؛ جای امنی نگه دارید.")
+            Hint("همهٔ ساختمان‌ها، واحدها، شناسه‌ها، قبض‌ها و متن پیامک‌های قبض در یک فایل ذخیره می‌شود؛ جای امنی نگه دارید.")
             Button({ Jalali.of(today).let { save.launch("ghabz-backup-%d-%02d-%02d.json".format(java.util.Locale.US, it.y, it.m, it.d)) } }) { Text("ذخیرهٔ پشتیبان") }
         }
         Panel {
@@ -191,8 +191,8 @@ fun BackupScreen(s: AppState, nav: Nav, today: LocalDate) {
         }
     }
     restore?.let { r ->
-        Confirm("بازگردانی پشتیبان", "${Fa.digits("${r.units.size}")} واحد و ${Fa.digits("${r.bills.size}")} قبض جای همهٔ داده‌های فعلی را می‌گیرند.", "بازگردانی", { restore = null }) {
-            nav.update { r }; nav.message("پشتیبان بازگردانی شد")
+        Confirm("بازگردانی پشتیبان", "${Fa.digits("${r.buildings.size}")} ساختمان، ${Fa.digits("${r.buildings.sumOf { it.state.units.size }}")} واحد و ${Fa.digits("${r.buildings.sumOf { it.state.bills.size }}")} قبض جای همهٔ داده‌های فعلی را می‌گیرند.", "بازگردانی", { restore = null }) {
+            nav.world { r }; nav.message("پشتیبان بازگردانی شد")
         }
     }
 }
