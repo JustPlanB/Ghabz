@@ -97,6 +97,30 @@ class ScreenTest {
     @Test fun renamedAndRemoved() { state = Engine.removeUnit(Engine.saveUnit(state, state.unit("u7")!!.copy(name = "خانم رضایی")), "u10"); shot("renamed") { "home" } }
 
     // خود پنجرهٔ روباز با خانهٔ متن در Robolectric هرگز آرام نمی‌گیرد؛ محتوایش جدا تست می‌شود
+    private val blank = Img(60, 60, IntArray(3600) { -1 })
+    private fun scanned(vararg d: String) = ScanResult(blank, listOf(ScanBlock(null, false, d.mapIndexed { i, x -> ScanRow(null, x, true, ir.ghabz.app.core.Box(5, 5 + i * 10, 50, 13 + i * 10)) })))
+
+    @Test fun scanInsideBillReadsIdPayIdAndAmount() {
+        val s0 = state
+        rule.setContent { GhabzTheme(false) { androidx.compose.material3.Surface { BillScanScreen(state, state.unit("u5")!!, BillType.POWER, nav, scanned("22334455", "9174639504124", "12908190")) } } }
+        rule.onRoot().captureRoboImage("build/shots/scan-bill.png")
+        rule.onNodeWithText("ثبت").performClick()
+        assertEquals("9174639504124", state.unit("u5")!!.ids[BillType.POWER])
+        val b = Engine.current(state, "u5", BillType.POWER)!!; assertEquals(129_000L, b.amount); assertEquals("12908190", b.payId)
+        // دوباره اسکن کردن همان قبض، قبض تکراری نمی‌سازد
+        assertEquals(state.bills.size, Engine.saveScannedBill(state, "u5", BillType.POWER, "9174639504124", "12908190", 129_000, now).bills.size); assertEquals(s0.bills.size + 1, state.bills.size)
+    }
+
+    @Test fun scanInsideBillWithOnlyPhoneNumber() {
+        rule.setContent { GhabzTheme(false) { androidx.compose.material3.Surface { BillScanScreen(state, state.unit("u5")!!, BillType.PHONE, nav, scanned("02122334455")) } } }
+        rule.onNodeWithText("ثبت").performClick(); assertEquals("02122334455", state.unit("u5")!!.ids[BillType.PHONE]); assertNull(Engine.current(state, "u5", BillType.PHONE))
+    }
+
+    @Test fun billPageHasScanAndOneManualEntry() {
+        shot("slot2") { "slot:u3:POWER" }
+        rule.onNodeWithContentDescription("اسکن برق از روی عکس").assertHasClickAction(); rule.onAllNodesWithText("ثبت دستی قبض").assertCountEquals(1); rule.onNodeWithContentDescription("ثبت دستی قبض").assertDoesNotExist()
+    }
+
     @Test fun idBoxChecksAndSaves() {
         var closed = false
         rule.setContent { GhabzTheme(false) { androidx.compose.material3.Surface { IdBox(state, state.unit("u3")!!, IdKind.PHONE, nav) { closed = true } } } }

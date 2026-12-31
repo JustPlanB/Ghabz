@@ -54,7 +54,7 @@ object Scans {
         return Scanner(DigitNet(c.assets.open("digits.bin").use { it.readBytes() })).scan(Img(b.width, b.height, px))
     }
 
-    private fun crop(i: Img, b: Box): Bitmap {
+    fun crop(i: Img, b: ir.ghabz.app.core.Box): Bitmap {
         val m = b.h / 3; val x = max(0, b.x0 - m); val y = max(0, b.y0 - m)
         val w = minOf(i.w, b.x1 + m) - x; val h = minOf(i.h, b.y1 + m) - y
         return Bitmap.createBitmap(i.px, y * i.w + x, i.w, w, h, Bitmap.Config.ARGB_8888)
@@ -86,21 +86,19 @@ fun collect(s: AppState, blocks: List<DraftBlock>): Result<Map<String, Map<IdKin
     out
 }
 
+/** دوربین یا گالری؛ خواندن عددها بیرون از نخ اصلی */
 @Composable
-fun ScanScreen(s: AppState, only: AptUnit?, nav: Nav, initial: List<DraftBlock>? = null) {
+private fun ScanButtons(nav: Nav, busy: Boolean, setBusy: (Boolean) -> Unit, done: (ScanResult) -> Unit) {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
-    var blocks by remember { mutableStateOf(initial) }
-    var busy by remember { mutableStateOf(false) }
     var photo by rememberSaveable { mutableStateOf<String?>(null) }
-
     fun start(uri: Uri) {
-        busy = true; blocks = null
+        setBusy(true)
         scope.launch {
-            val r = withContext(Dispatchers.Default) { runCatching { Scans.drafts(s, Scans.read(c, Scans.load(c, uri)), only) } }
+            val r = withContext(Dispatchers.Default) { runCatching { Scans.read(c, Scans.load(c, uri)) } }
             File(c.cacheDir, "scan").deleteRecursively()
-            busy = false
-            r.onSuccess { blocks = it }.onFailure { nav.message("این عکس باز نشد") }
+            setBusy(false)
+            r.onSuccess(done).onFailure { nav.message("این عکس باز نشد") }
         }
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(::start) }
@@ -110,7 +108,71 @@ fun ScanScreen(s: AppState, only: AptUnit?, nav: Nav, initial: List<DraftBlock>?
         val uri = FileProvider.getUriForFile(c, "${c.packageName}.files", f); photo = uri.toString()
         runCatching { shoot.launch(uri) }.onFailure { nav.message("برنامهٔ دوربین پیدا نشد") }
     }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(::camera, enabled = !busy) { Icon(Icons.Rounded.PhotoCamera, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("عکس گرفتن") }
+        OutlinedButton({ pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, enabled = !busy) { Icon(Icons.Rounded.Image, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("انتخاب از گالری") }
+    }
+}
 
+@Composable
+private fun Reading() = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { CircularProgressIndicator(Modifier.size(24.dp)); Text("در حال خواندن عددها") }
+
+/** اسکن فقط برای یک قبض: شناسه، و اگر عکسِ خود قبض باشد شناسهٔ پرداخت و مبلغ */
+@Composable
+fun BillScanScreen(s: AppState, u: AptUnit, type: BillType, nav: Nav, initial: ScanResult? = null) {
+    var found by remember { mutableStateOf(initial?.let { BillScan.of(it, type) }) }
+    var image by remember { mutableStateOf(initial?.image) }
+    var busy by remember { mutableStateOf(false) }
+    var id by remember { mutableStateOf(found?.id?.digits ?: "") }
+    var pay by remember { mutableStateOf(found?.payId?.digits ?: "") }
+    var amount by remember { mutableStateOf(found?.amount) }
+    var error by remember { mutableStateOf<String?>(null) }
+    fun save() {
+        val v = SmsParser.cleanId(id)
+        error = if (v.length < 5) "شناسه را وارد یا انتخاب کنید" else Engine.conflict(s, u.copy(ids = u.ids + (type to v)))?.let { "این شناسه برای ${it.second} ثبت شده است" }
+        if (error != null) return
+        nav.update { Engine.saveScannedBill(it, u.id, type, v, SmsParser.cleanId(pay).ifEmpty { null }, amount, System.currentTimeMillis()) }
+        nav.rescan(false)
+        nav.message(if (amount != null) "قبض ${type.fa} ${u.name} ثبت شد" else "شناسهٔ ${type.fa} ${u.name} ثبت شد"); nav.back()
+    }
+    val f = found
+    Page("اسکن ${type.fa} ${u.name}", nav, bottom = {
+        if (f != null && f.all.isNotEmpty()) Surface(color = MaterialTheme.colorScheme.background) { Button(::save, Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp)) { Text("ثبت") } }
+    }) {
+        ScanButtons(nav, busy, { busy = it; if (it) found = null }) { r ->
+            image = r.image; BillScan.of(r, type).let { found = it; id = it.id?.digits ?: ""; pay = it.payId?.digits ?: ""; amount = it.amount; error = null }
+        }
+        when {
+            busy -> Reading()
+            f == null -> Hint("از قبض ${type.fa} یا هر برگه‌ای که شناسه‌اش را دارد عکس بگیرید. اگر شناسهٔ پرداخت هم در عکس باشد، مبلغ هم خوانده و قبض ثبت می‌شود. عکس از گوشی بیرون نمی‌رود.")
+            f.all.isEmpty() -> Text("شناسه‌ای در این عکس پیدا نشد. نزدیک‌تر و با نور بیشتر عکس بگیرید.")
+            else -> {
+                Panel {
+                    f.id?.takeIf { it.digits == SmsParser.cleanId(id) }?.let { r -> image?.let { Crop(it, r.box) } }
+                    val doubt = f.id != null && SmsParser.cleanId(id) == f.id.digits && !f.id.sure
+                    Field(id, { id = it; error = null }, "شناسهٔ ${type.fa}", number = true, icon = { KindTile(IdKind.of(type), 32.dp) }, error = error ?: if (doubt) "مطمئن نیستم؛ با عکس مقایسه کنید" else null)
+                    if (f.payId != null) {
+                        image?.let { Crop(it, f.payId.box) }
+                        Field(pay, { pay = it }, "شناسهٔ پرداخت", number = true)
+                        MoneyField(amount, { amount = it }, "مبلغ", s.settings.toman, help = "از شناسهٔ پرداخت خوانده شده است")
+                    }
+                }
+                if (f.all.size > 1) Panel {
+                    Hint("اگر عدد درستی انتخاب نشده، از بین عددهای عکس انتخاب کنید:")
+                    Choice(f.all, f.all.find { it.digits == SmsParser.cleanId(id) }, { it.digits }) { id = it.digits; error = null }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Crop(i: Img, b: ir.ghabz.app.core.Box) = Image(remember(i, b) { Scans.crop(i, b) }.asImageBitmap(), "عکس عدد", Modifier.height(30.dp).clip(RoundedCornerShape(4.dp)), contentScale = ContentScale.Fit)
+
+@Composable
+fun ScanScreen(s: AppState, only: AptUnit?, nav: Nav, initial: List<DraftBlock>? = null) {
+    var blocks by remember { mutableStateOf(initial) }
+    var busy by remember { mutableStateOf(false) }
     val b = blocks
     Page("اسکن شناسه‌ها", nav, bottom = {
         if (!b.isNullOrEmpty()) Surface(color = MaterialTheme.colorScheme.background) {
@@ -122,12 +184,9 @@ fun ScanScreen(s: AppState, only: AptUnit?, nav: Nav, initial: List<DraftBlock>?
             }, Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp)) { Text("ثبت شناسه‌ها") }
         }
     }) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(::camera, enabled = !busy) { Icon(Icons.Rounded.PhotoCamera, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("عکس گرفتن") }
-            OutlinedButton({ pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, enabled = !busy) { Icon(Icons.Rounded.Image, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("انتخاب از گالری") }
-        }
+        ScanButtons(nav, busy, { busy = it; if (it) blocks = null }) { blocks = Scans.drafts(s, it, only) }
         when {
-            busy -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { CircularProgressIndicator(Modifier.size(24.dp)); Text("در حال خواندن عددها") }
+            busy -> Reading()
             b == null -> Hint("یک عکس می‌تواند شناسه‌های همهٔ واحدها را داشته باشد؛ مثل جدولی که بالای هر دسته «واحد ۱۲» نوشته شده است. عکس را صاف، نزدیک و بدون سایه بگیرید. عکس از گوشی بیرون نمی‌رود.")
             b.isEmpty() -> Text("شناسه‌ای در این عکس پیدا نشد. نزدیک‌تر و با نور بیشتر عکس بگیرید.")
             else -> {

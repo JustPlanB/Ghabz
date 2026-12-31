@@ -173,7 +173,7 @@ fun SlotScreen(s: AppState, u: AptUnit, type: BillType, nav: Nav, today: LocalDa
     var editId by remember { mutableStateOf(false) }
     if (editId) IdDialog(s, u, IdKind.of(type), nav) { editId = false }
     Page("${type.fa} ${u.name}", nav, actions = {
-        IconButton({ nav.go("form:${u.id}:$type:") }) { Icon(Icons.Rounded.Add, "ثبت دستی قبض") }
+        IconButton({ nav.go("scan:${u.id}:$type") }) { Icon(Icons.Rounded.DocumentScanner, "اسکن ${type.fa} از روی عکس") }
     }) {
         u.ids[type]?.let { id ->
             Panel {
@@ -187,12 +187,10 @@ fun SlotScreen(s: AppState, u: AptUnit, type: BillType, nav: Nav, today: LocalDa
             Panel {
                 Text("هنوز قبضی ثبت نشده است.")
                 Hint(u.ids[type]?.let { "پیامکی که شناسهٔ $it را داشته باشد خودکار اینجا می‌آید." } ?: "شناسهٔ این قبض را ثبت کنید تا پیامک‌هایش خودکار اینجا بیاید.")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (type !in u.ids) Button({ editId = true }) { Text("ثبت شناسه") }
-                    OutlinedButton({ nav.go("form:${u.id}:$type:") }) { Text("ثبت دستی قبض") }
-                }
+                if (type !in u.ids) Button({ editId = true }) { Text("ثبت شناسه") }
             }
         }
+        OutlinedButton({ nav.go("form:${u.id}:$type:") }, Modifier.fillMaxWidth()) { Text("ثبت دستی قبض") }
         if (bills.size > 1) BillChart(bills.take(12).reversed(), type, s.settings.toman)
         bills.forEach { b ->
             Panel(onClick = { nav.go("bill:${b.id}") }) {
@@ -295,9 +293,10 @@ fun UnitEditScreen(s: AppState, u: AptUnit, nav: Nav, smsGranted: Boolean) {
     var resident by rememberSaveable { mutableStateOf(u.resident) }
     var occupants by rememberSaveable { mutableStateOf(Fa.digits("${u.occupants}")) }
     var charge by rememberSaveable { mutableStateOf(u.charge) }
-    var postal by rememberSaveable { mutableStateOf(u.postal) }
+    // کلید با مقدار ذخیره‌شده عوض می‌شود؛ وگرنه پس از برگشت از اسکن، مقدار قدیمی می‌ماند و ذخیره آن را رویش می‌نویسد
+    var postal by rememberSaveable(key = "postal-${u.postal}") { mutableStateOf(u.postal) }
     var postalBad by remember { mutableStateOf(false) }
-    val ids = BillType.entries.map { t -> rememberSaveable { mutableStateOf(u.ids[t] ?: "") } }
+    val ids = BillType.entries.map { t -> rememberSaveable(key = "$t-${u.ids[t]}") { mutableStateOf(u.ids[t] ?: "") } }
     var error by remember { mutableStateOf<Pair<BillType, String>?>(null) }
 
     fun save() {

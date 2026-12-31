@@ -223,6 +223,16 @@ object Engine {
         return if (old?.ids != clean.ids) rematch(r) else r
     }
 
+    /** قبض خوانده‌شده از عکس: شناسه همیشه، و اگر شناسهٔ پرداخت هم بود خود قبض با مبلغش */
+    fun saveScannedBill(s: AppState, unitId: String, type: BillType, id: String, payId: String?, amount: Long?, at: Long): AppState {
+        val u = s.unit(unitId) ?: return s
+        val r = saveUnit(s, u.copy(ids = u.ids + (type to id)))
+        if (amount == null) return r
+        val b = Bill(id(), unitId, type, amount, billId = SmsParser.cleanId(id), payId = payId, at = at)
+        val old = slot(r, unitId, type).find { sameBill(it, b) }
+        return if (old != null) replace(r, old.copy(payId = old.payId ?: payId, billId = old.billId ?: b.billId)) else addBill(r, b)
+    }
+
     /** ثبت نتیجهٔ اسکن: واحد → شناسه‌ها. فقط مقدارهای داده‌شده عوض می‌شوند */
     fun applyScan(s: AppState, found: Map<String, Map<IdKind, String>>): AppState {
         fun merge(u: AptUnit): AptUnit {

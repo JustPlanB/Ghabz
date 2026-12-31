@@ -312,3 +312,18 @@ class Scanner(private val net: DigitNet) {
         }
     }
 }
+
+/** بهترین حدس از عددهای یک عکس برای یک قبض مشخص؛ sure=false یعنی کاربر باید انتخاب یا مقایسه کند */
+data class BillScan(val id: ScanRow?, val payId: ScanRow?, val amount: Long?, val all: List<ScanRow>) {
+    companion object {
+        fun of(r: ScanResult, type: BillType): BillScan {
+            val rows = r.blocks.flatMap { it.rows }.distinctBy { it.digits }
+            val valid = rows.filter { SmsParser.validBillId(it.digits) && it.digits.trimStart('0').let { d -> d[d.length - 2] } == type.serviceDigit }
+            // جفت شناسهٔ قبض و پرداخت سه رقم کنترل هم‌خوان دارد و اشتباه گرفتنش بسیار بعید است
+            for (b in valid) for (p in rows) if (p !== b && SmsParser.validPayId(p.digits, b.digits)) return BillScan(b, p, SmsParser.amountOfPayId(p.digits), rows)
+            val kind = IdKind.of(type)
+            val id = valid.maxByOrNull { it.digits.length } ?: rows.firstOrNull { it.kind == kind } ?: rows.singleOrNull()
+            return BillScan(id, null, null, rows)
+        }
+    }
+}

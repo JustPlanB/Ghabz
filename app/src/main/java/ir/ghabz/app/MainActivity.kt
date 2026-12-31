@@ -156,7 +156,7 @@ fun Screen(route: String, s: AppState, nav: Nav, granted: Boolean, today: LocalD
         "slot" -> if (unit != null) SlotScreen(s, unit, BillType.valueOf(a[2]), nav, today) else Gone(nav)
         "bill" -> s.bills.find { it.id == a[1] }?.let { BillScreen(s, it, nav, today) } ?: Gone(nav)
         "form" -> if (unit != null) BillForm(s, unit, BillType.valueOf(a[2]), s.bills.find { it.id == a[3] }, a.getOrNull(4)?.let { i -> s.inbox.find { it.id == i } }, nav) else Gone(nav)
-        "scan" -> ScanScreen(s, unit, nav)
+        "scan" -> if (unit != null && a.size > 2) BillScanScreen(s, unit, BillType.valueOf(a[2]), nav) else ScanScreen(s, unit, nav)
         "inbox" -> InboxScreen(s, nav)
         "charges" -> ChargesScreen(s, nav, today)
         "settings" -> SettingsScreen(s, nav, granted)
