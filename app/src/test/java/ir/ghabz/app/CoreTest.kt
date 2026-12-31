@@ -206,6 +206,20 @@ class CoreTest {
         assertEquals(2, Engine.issueCharge(s, today.plusDays(25)).charges.size)
     }
 
+    @Test fun evenUnitsOnTheRight() {
+        val s = AppState()
+        assertEquals(listOf("واحد ۱۲") to listOf("واحد ۱۱"), s.floorSides(6).let { (r, l) -> r.map { it.name } to l.map { it.name } })
+        assertEquals(1 to 2, Engine.addUnit(s, 1).floorSides(1).let { it.second.size to it.first.size }.let { (l, r) -> minOf(l, r) to maxOf(l, r) })
+        val oneLeft = Engine.removeUnit(s, "u12"); assertEquals(1, oneLeft.floorSides(6).let { it.first.size + it.second.size })
+    }
+
+    @Test fun scanFillsIdsAndClaimsPendingSms() {
+        var s = Engine.processSms(AppState(), powerSms(), null, now).first
+        s = Engine.applyScan(s, mapOf("u5" to mapOf(IdKind.POWER to Fa.digits(POWER), IdKind.POSTAL to "1234567890"), COMMON_ID to mapOf(IdKind.WATER to WATER)))
+        assertEquals("1234567890", s.unit("u5")!!.postal); assertEquals(WATER, s.common.ids[BillType.WATER])
+        assertEquals("u5", s.bills.single().unitId); assertTrue(s.inbox.isEmpty())
+    }
+
     @Test fun anomalyAndReminder() {
         fun b(i: Int, amount: Long, paid: Boolean = true) =
             Bill("b$i", "u1", BillType.GAS, amount, due = today.toEpochDay() + 2, at = now + i * 60 * day, paidAt = if (paid) now else null)

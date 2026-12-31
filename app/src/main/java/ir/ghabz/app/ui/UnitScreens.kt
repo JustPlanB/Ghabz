@@ -57,6 +57,13 @@ fun UnitScreen(s: AppState, u: AptUnit, nav: Nav, today: LocalDate) {
             }
         }
         BillType.entries.forEach { SlotCard(s, u, it, nav, today) }
+        Panel(onClick = if (u.postal.isEmpty()) ({ nav.go("edit:${u.id}") }) else null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                KindTile(IdKind.POSTAL)
+                if (u.postal.isEmpty()) { Text("کد پستی", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium); Hint("ثبت نشده") }
+                else CopyRow("کد پستی", u.postal, nav)
+            }
+        }
 
         if (!u.isCommon) {
             val shares = Engine.openShares(s, u.id)
@@ -84,7 +91,7 @@ private fun SlotCard(s: AppState, u: AptUnit, type: BillType, nav: Nav, today: L
     val c = LocalContext.current
     Panel(onClick = { nav.go("slot:${u.id}:$type") }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(type.icon, null, tint = MaterialTheme.colorScheme.primary)
+            KindTile(IdKind.of(type))
             Text(type.fa, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             b?.let { StatusText(Engine.status(s, it, today)) }
         }
@@ -230,6 +237,8 @@ fun UnitEditScreen(s: AppState, u: AptUnit, nav: Nav, smsGranted: Boolean) {
     var phone by rememberSaveable { mutableStateOf(u.phone) }
     var occupants by rememberSaveable { mutableStateOf(Fa.digits("${u.occupants}")) }
     var charge by rememberSaveable { mutableStateOf(u.charge) }
+    var postal by rememberSaveable { mutableStateOf(u.postal) }
+    var postalBad by remember { mutableStateOf(false) }
     val ids = BillType.entries.map { t -> rememberSaveable { mutableStateOf(u.ids[t] ?: "") } }
     var error by remember { mutableStateOf<Pair<BillType, String>?>(null) }
 
@@ -237,11 +246,12 @@ fun UnitEditScreen(s: AppState, u: AptUnit, nav: Nav, smsGranted: Boolean) {
         val map = BillType.entries.associateWith { ids[it.ordinal].value.trim() }.filterValues { it.isNotEmpty() }
         val n = u.copy(
             name = name.trim().ifEmpty { u.name }, resident = resident.trim(), phone = phone.trim(),
-            occupants = Fa.normalize(occupants).toIntOrNull()?.coerceIn(0, 50) ?: u.occupants, charge = charge, ids = map,
+            occupants = Fa.normalize(occupants).toIntOrNull()?.coerceIn(0, 50) ?: u.occupants, charge = charge, ids = map, postal = postal,
         )
         error = map.entries.find { SmsParser.cleanId(it.value).length < 5 }?.let { it.key to "شناسه خیلی کوتاه است" }
             ?: Engine.conflict(s, n)?.let { (t, w) -> t to "این شناسه برای $w ثبت شده است" }
-        if (error != null) return
+        postalBad = SmsParser.cleanId(postal).let { it.isNotEmpty() && (it.length != 10 || !it.all(Char::isDigit)) }
+        if (error != null || postalBad) return
         nav.update { Engine.saveUnit(it, n) }
         if (n.ids != u.ids && smsGranted) nav.rescan(false)
         nav.back()
@@ -250,13 +260,15 @@ fun UnitEditScreen(s: AppState, u: AptUnit, nav: Nav, smsGranted: Boolean) {
     Page(if (u.isCommon) "شناسه‌های مشاع" else "ویرایش ${u.name}", nav, bottom = {
         Surface(color = MaterialTheme.colorScheme.background) { Button(::save, Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp)) { Text("ذخیره") } }
     }) {
+        OutlinedButton({ nav.go("scan:${u.id}") }) { Icon(Icons.Rounded.DocumentScanner, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("خواندن از روی عکس") }
         Section("شناسه‌های قبض")
         Hint("شناسهٔ قبض، شمارهٔ اشتراک یا هر شماره‌ای را وارد کنید که همیشه در پیامک همان قبض می‌آید. شناسهٔ پرداخت را وارد نکنید؛ در هر قبض عوض می‌شود.")
         BillType.entries.forEach { t ->
             val v = ids[t.ordinal]
             Field(v.value, { v.value = it; if (error?.first == t) error = null }, "شناسه ${t.fa}", error = error?.takeIf { it.first == t }?.second,
-                help = if (t == BillType.PHONE) "شمارهٔ تلفن با کد شهر هم پذیرفته می‌شود" else null, icon = { Icon(t.icon, null) }, number = false)
+                help = if (t == BillType.PHONE) "شمارهٔ تلفن با کد شهر هم پذیرفته می‌شود" else null, icon = { KindTile(IdKind.of(t), 32.dp) }, number = false)
         }
+        Field(postal, { postal = it; postalBad = false }, "کد پستی", number = true, error = if (postalBad) "کد پستی ده رقم است" else null, icon = { KindTile(IdKind.POSTAL, 32.dp) })
         if (!u.isCommon) {
             Section("مشخصات")
             Field(name, { name = it }, "نام واحد")

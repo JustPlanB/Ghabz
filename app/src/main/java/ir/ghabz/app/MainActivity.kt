@@ -10,11 +10,14 @@ import androidx.activity.*
 import androidx.activity.compose.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.*
 import androidx.compose.ui.*
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import ir.ghabz.app.core.*
@@ -54,7 +57,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // نوار بالا و دکمه‌های پایین اندروید زمینهٔ ثابت دارند و برنامه واردشان نمی‌شود
+        enableEdgeToEdge(SystemBarStyle.auto(BARS, BARS_DARK), SystemBarStyle.auto(BARS, BARS_DARK))
         if (savedInstanceState == null) target = intent.getStringExtra("open")
         if (Store.loadFailed) note = "دادهٔ برنامه خوانده نشد. از تنظیمات، پشتیبان را بازگردانی کنید."
         setContent {
@@ -81,6 +85,12 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private const val BARS = 0xFFC6DDF7.toInt()
+private const val BARS_DARK = 0xFF131826.toInt()
+
+@Composable
+private fun Modifier.safeDrawingPaddingBars() = windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
+
 @Composable
 fun Root(
     s: AppState, granted: Boolean, today: LocalDate, target: String?, targetDone: () -> Unit, note: String?, noteDone: () -> Unit,
@@ -98,7 +108,7 @@ fun Root(
     val scope = rememberCoroutineScope()
     LaunchedEffect(note) { if (note != null) { val n = note; noteDone(); snack.currentSnackbarData?.dismiss(); scope.launch { snack.showSnackbar(n) } } }
 
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    Surface(Modifier.fillMaxSize().background(Color(if (isSystemInDarkTheme()) BARS_DARK else BARS)).safeDrawingPaddingBars(), color = MaterialTheme.colorScheme.background) {
         Box {
             AnimatedContent(stack, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "page", contentKey = { "${it.size}${it.last()}" }) { st ->
                 holder.SaveableStateProvider("${st.size}${st.last()}") { Screen(st.last(), s, nav, granted, today) }
@@ -119,6 +129,7 @@ fun Screen(route: String, s: AppState, nav: Nav, granted: Boolean, today: LocalD
         "slot" -> if (unit != null) SlotScreen(s, unit, BillType.valueOf(a[2]), nav, today) else Gone(nav)
         "bill" -> s.bills.find { it.id == a[1] }?.let { BillScreen(s, it, nav, today) } ?: Gone(nav)
         "form" -> if (unit != null) BillForm(s, unit, BillType.valueOf(a[2]), s.bills.find { it.id == a[3] }, a.getOrNull(4)?.let { i -> s.inbox.find { it.id == i } }, nav) else Gone(nav)
+        "scan" -> ScanScreen(s, unit, nav)
         "inbox" -> InboxScreen(s, nav)
         "charges" -> ChargesScreen(s, nav, today)
         "settings" -> SettingsScreen(s, nav, granted, today)

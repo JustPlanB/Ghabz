@@ -12,6 +12,12 @@ enum class BillType(val fa: String, val serviceDigit: Char, val usageUnit: Strin
     PHONE("تلفن", '4', ""),
 }
 
+/** ردیف‌هایی که هر واحد دارد، به ترتیب نمایش: چهار قبض و کد پستی */
+enum class IdKind(val fa: String, val bill: BillType?) {
+    WATER("آب", BillType.WATER), POWER("برق", BillType.POWER), GAS("گاز", BillType.GAS), POSTAL("کد پستی", null), PHONE("تلفن", BillType.PHONE);
+    companion object { fun of(t: BillType) = entries.first { it.bill == t } }
+}
+
 @Serializable
 enum class SplitMode(val fa: String) { EQUAL("مساوی"), OCCUPANTS("بر اساس نفرات"), NONE("از محل شارژ (بدون تقسیم)") }
 
@@ -26,8 +32,12 @@ data class AptUnit(
     /** شارژ اختصاصی به ریال؛ null یعنی همان شارژ پیش‌فرض ساختمان */
     val charge: Long? = null,
     val ids: Map<BillType, String> = emptyMap(),
+    val postal: String = "",
 ) {
     val isCommon get() = id == COMMON_ID
+    /** شمارهٔ داخل نام: «واحد ۱۲» → ۱۲ */
+    val number get() = Regex("""\d+""").find(Fa.normalize(name))?.value?.toIntOrNull()
+    fun code(k: IdKind) = if (k.bill == null) postal.ifEmpty { null } else ids[k.bill]
 }
 
 @Serializable
@@ -109,6 +119,12 @@ data class AppState(
 ) {
     val allUnits get() = units + common
     fun unit(id: String) = if (id == COMMON_ID) common else units.find { it.id == id }
+    /** واحدهای یک طبقه: زوج‌ها سمت راست راه‌پله، فردها سمت چپ */
+    fun floorSides(floor: Int): Pair<List<AptUnit>, List<AptUnit>> {
+        val u = units.filter { it.floor == floor }
+        val (even, odd) = u.partition { (it.number ?: 1) % 2 == 0 }
+        return if (even.isEmpty() || odd.isEmpty()) u.take((u.size + 1) / 2) to u.drop((u.size + 1) / 2) else even to odd
+    }
     val floors get() = units.map { it.floor }.distinct().sortedDescending()
 
     companion object {

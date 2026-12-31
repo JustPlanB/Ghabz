@@ -217,14 +217,26 @@ object Engine {
 
     fun saveUnit(s: AppState, u: AptUnit): AppState {
         val old = s.unit(u.id)
-        val clean = u.copy(ids = u.ids.mapValues { SmsParser.cleanId(it.value) }.filterValues { it.isNotEmpty() })
+        val clean = u.copy(ids = u.ids.mapValues { SmsParser.cleanId(it.value) }.filterValues { it.isNotEmpty() }, postal = SmsParser.cleanId(u.postal))
         var r = if (u.isCommon) s.copy(common = clean) else s.copy(units = s.units.map { if (it.id == u.id) clean else it })
         if (old?.occupants != u.occupants) r = resplit(r)
         return if (old?.ids != clean.ids) rematch(r) else r
     }
 
+    /** ثبت نتیجهٔ اسکن: واحد → شناسه‌ها. فقط مقدارهای داده‌شده عوض می‌شوند */
+    fun applyScan(s: AppState, found: Map<String, Map<IdKind, String>>): AppState {
+        fun merge(u: AptUnit): AptUnit {
+            val f = found[u.id] ?: return u
+            return u.copy(
+                ids = u.ids + f.mapNotNull { (k, v) -> k.bill?.let { it to SmsParser.cleanId(v) } },
+                postal = f[IdKind.POSTAL]?.let(SmsParser::cleanId) ?: u.postal,
+            )
+        }
+        return rematch(s.copy(units = s.units.map(::merge), common = merge(s.common)))
+    }
+
     fun addUnit(s: AppState, floor: Int): AppState {
-        val n = (s.units.mapNotNull { u -> Regex("""\d+""").find(Fa.normalize(u.name))?.value?.toIntOrNull() }.maxOrNull() ?: 0) + 1
+        val n = (s.units.mapNotNull { it.number }.maxOrNull() ?: 0) + 1
         return resplit(s.copy(units = s.units + AptUnit(id(), floor, "واحد " + Fa.digits("$n"))))
     }
 

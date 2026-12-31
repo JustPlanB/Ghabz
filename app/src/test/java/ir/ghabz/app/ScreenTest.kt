@@ -34,7 +34,7 @@ class ScreenTest {
         var s = AppState(settings = Settings(buildingName = "ساختمان یاس", monthlyCharge = 5_000_000))
         s = s.copy(
             units = s.units.mapIndexed { i, u ->
-                u.copy(resident = if (i == 2) "خانوادهٔ نمونه" else "", ids = BillType.entries.filter { (i + it.ordinal) % 5 != 4 }.associateWith { "9${it.ordinal}00${100 + i}00" })
+                u.copy(resident = if (i == 2) "خانوادهٔ نمونه" else "", ids = BillType.entries.filter { (i + it.ordinal) % 5 != 4 }.associateWith { "9${it.ordinal}00${100 + i}00" }, postal = if (i % 3 == 0) "" else "12345678${10 + i}")
             },
             common = s.common.copy(ids = mapOf(BillType.WATER to "77001100", BillType.POWER to "77001101")),
         )
@@ -81,6 +81,27 @@ class ScreenTest {
         shot("unit") { "unit:u3" }
         rule.onAllNodesWithText("پرداخت شد")[0].performClick()
         assertEquals(Status.PAID, Engine.status(state, Engine.current(state, "u3", BillType.WATER)!!, today))
+    }
+
+    @Test fun firstRun() { state = AppState(); shot("first") { "home" } }
+
+    @Test fun scanReview() {
+        fun row(k: IdKind?, d: String, ok: Boolean = true) = DraftRow(k, d, ok, null)
+        val b = listOf(DraftBlock("u12", listOf(row(IdKind.WATER, "2050327604613"), row(IdKind.POWER, "9174639504124"), row(IdKind.POSTAL, "1234567890"))),
+            DraftBlock(null, listOf(row(IdKind.GAS, "21000099999", false))))
+        rule.setContent { GhabzTheme(false) { androidx.compose.material3.Surface { ScanScreen(state, null, nav, b) } } }
+        rule.onRoot().captureRoboImage("build/shots/scan.png")
+        rule.onNodeWithText("انتخاب واحد").performClick()
+        rule.onAllNodesWithText("واحد ۳").onLast().performClick()
+        rule.onNodeWithText("ثبت شناسه‌ها").performClick()
+        assertEquals("9174639504124", state.unit("u12")!!.ids[BillType.POWER]); assertEquals("1234567890", state.unit("u12")!!.postal)
+        assertEquals("21000099999", state.unit("u3")!!.ids[BillType.GAS])
+    }
+
+    @Test fun scanRejectsSharedId() {
+        val b = listOf("u1", "u2").map { DraftBlock(it, listOf(DraftRow(IdKind.WATER, "2050327604613", true, null))) }
+        assertTrue(collect(state, b).isFailure)
+        assertTrue(collect(state, b.take(1)).isSuccess)
     }
 
     @Test fun unitDark() = shot("unit-dark", true) { "unit:u3" }

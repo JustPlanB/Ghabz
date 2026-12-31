@@ -112,6 +112,7 @@ object Report {
         fun unit(s: AppState, u: AptUnit, today: LocalDate, history: Boolean) {
             val t = s.settings.toman
             title(u.name + if (u.resident.isNotBlank()) "، ${u.resident}" else "")
+            if (u.postal.isNotEmpty()) line("کد پستی: ${u.postal}")
             line("جمع بدهی: ${Fa.money(Engine.debt(s, u.id), t)}", true)
             val w = listOf(1f, 1.9f, 1.7f, 1.8f, 1.8f, 1.4f)
             val bills = if (history) s.bills.filter { it.unitId == u.id }.sortedByDescending { it.at }.take(48) else Engine.ownBills(s, u.id)

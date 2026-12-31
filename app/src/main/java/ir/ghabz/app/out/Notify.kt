@@ -71,8 +71,8 @@ object Notify {
         if (Build.VERSION.SDK_INT >= 33 && c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val open = Intent(c, MainActivity::class.java).putExtra("open", target).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val n = NotificationCompat.Builder(c, channel).setSmallIcon(R.drawable.ic_notify)
-            .setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setColor(0xFF24365E.toInt()).setAutoCancel(true)
+            .setContentTitle(Fa.digits(title)).setContentText(Fa.digits(text)).setStyle(NotificationCompat.BigTextStyle().bigText(Fa.digits(text)))
+            .setColor(0xFF5766AC.toInt()).setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(c, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             .build()
         NotificationManagerCompat.from(c).notify(id, n)
