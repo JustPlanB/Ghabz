@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -17,7 +18,6 @@ import androidx.compose.ui.unit.dp
 import ir.ghabz.app.BuildConfig
 import ir.ghabz.app.core.*
 import ir.ghabz.app.data.Store
-import ir.ghabz.app.out.Report
 import java.time.LocalDate
 
 @Composable
@@ -112,22 +112,25 @@ fun ChargesScreen(s: AppState, nav: Nav, today: LocalDate) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(s: AppState, nav: Nav, smsGranted: Boolean, today: LocalDate) {
+fun SettingsScreen(s: AppState, nav: Nav, smsGranted: Boolean) {
     val c = LocalContext.current
     val st = s.settings
     fun set(f: (Settings) -> Settings) = nav.update { it.copy(settings = f(it.settings)) }
     var name by remember { mutableStateOf(st.buildingName) }
-    var restore by remember { mutableStateOf<AppState?>(null) }
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) runCatching { c.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(Store.encode(s).encodeToByteArray()) } }
-            .onSuccess { nav.message("پشتیبان ذخیره شد") }.onFailure { nav.message("پشتیبان ذخیره نشد") }
-    }
-    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) runCatching { Store.decode(c.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }) }
-            .onSuccess { restore = it }.onFailure { nav.message("این فایل پشتیبان Ghabz نیست") }
-    }
     Page("تنظیمات", nav) {
+        Panel {
+            Text("تم برنامه", style = MaterialTheme.typography.titleMedium)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                ThemeMode.entries.forEachIndexed { i, m ->
+                    SegmentedButton(
+                        st.theme == m, { set { it.copy(theme = m) } }, SegmentedButtonDefaults.itemShape(i, 3, RoundedCornerShape(12.dp)),
+                        colors = SegmentedButtonDefaults.colors(activeContainerColor = ButtonBlue, activeContentColor = androidx.compose.ui.graphics.Color.White), icon = {},
+                    ) { Text(m.fa, maxLines = 1) }
+                }
+            }
+        }
         Panel {
             Field(name, { name = it; set { x -> x.copy(buildingName = it.trim().ifEmpty { "ساختمان من" }) } }, "نام ساختمان")
             Text("واحد پول"); Choice(listOf(true, false), st.toman, { if (it) "تومان" else "ریال" }) { v -> set { it.copy(toman = v) } }
@@ -159,20 +162,37 @@ fun SettingsScreen(s: AppState, nav: Nav, smsGranted: Boolean, today: LocalDate)
             Text("برنامهٔ پرداخت")
             Hint(st.payApp?.let { p -> runCatching { c.packageManager.run { getApplicationLabel(getApplicationInfo(p, 0)).toString() } }.getOrNull() } ?: "انتخاب نشده")
         }
-        Section("گزارش و پشتیبان")
-        Panel {
-            OutlinedButton({ runCatching { Report.share(c, Report.write(c, s, null, today)) }.onFailure { nav.message("ساخت PDF انجام نشد") } }) { Text("گزارش PDF کل ساختمان") }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({ Jalali.of(today).let { save.launch("ghabz-backup-%d-%02d-%02d.json".format(java.util.Locale.US, it.y, it.m, it.d)) } }) { Text("ذخیرهٔ پشتیبان") }
-                OutlinedButton({ open.launch(arrayOf("*/*")) }) { Text("بازگردانی") }
-            }
-            Hint("پشتیبان متن پیامک‌های قبض را هم دارد؛ جای امنی نگه دارید.")
-        }
         Hint("Ghabz نسخهٔ ${Fa.digits(BuildConfig.VERSION_NAME)}")
+    }
+}
+
+@Composable
+fun BackupScreen(s: AppState, nav: Nav, today: LocalDate) {
+    val c = LocalContext.current
+    var restore by remember { mutableStateOf<AppState?>(null) }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) runCatching { c.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(Store.encode(s).encodeToByteArray()) } }
+            .onSuccess { nav.message("پشتیبان ذخیره شد") }.onFailure { nav.message("پشتیبان ذخیره نشد") }
+    }
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runCatching { Store.decode(c.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }) }
+            .onSuccess { restore = it }.onFailure { nav.message("این فایل پشتیبان Ghabz نیست") }
+    }
+    Page("پشتیبان و بازگردانی", nav) {
+        Panel {
+            Text("ذخیرهٔ پشتیبان", style = MaterialTheme.typography.titleMedium)
+            Hint("همهٔ واحدها، شناسه‌ها، قبض‌ها و متن پیامک‌های قبض در یک فایل ذخیره می‌شود؛ جای امنی نگه دارید.")
+            Button({ Jalali.of(today).let { save.launch("ghabz-backup-%d-%02d-%02d.json".format(java.util.Locale.US, it.y, it.m, it.d)) } }) { Text("ذخیرهٔ پشتیبان") }
+        }
+        Panel {
+            Text("بازگردانی", style = MaterialTheme.typography.titleMedium)
+            Hint("دادهٔ فعلی برنامه با محتوای فایل جایگزین می‌شود.")
+            OutlinedButton({ open.launch(arrayOf("*/*")) }) { Text("انتخاب فایل") }
+        }
     }
     restore?.let { r ->
         Confirm("بازگردانی پشتیبان", "${Fa.digits("${r.units.size}")} واحد و ${Fa.digits("${r.bills.size}")} قبض جای همهٔ داده‌های فعلی را می‌گیرند.", "بازگردانی", { restore = null }) {
-            nav.update { r }; name = r.settings.buildingName; nav.message("پشتیبان بازگردانی شد")
+            nav.update { r }; nav.message("پشتیبان بازگردانی شد")
         }
     }
 }

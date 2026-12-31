@@ -39,10 +39,14 @@ fun UnitScreen(s: AppState, u: AptUnit, nav: Nav, today: LocalDate) {
     Page(u.name, nav, actions = {
         IconButton({ nav.go("edit:${u.id}") }) { Icon(Icons.Rounded.Edit, "ویرایش واحد و شناسه‌ها") }
     }) {
-        Column {
-            if (u.resident.isNotBlank()) Text(u.resident, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(if (debt > 0) Fa.money(debt, toman) else "بدون بدهی", style = MaterialTheme.typography.headlineMedium)
-            if (debt > 0) Hint(if (u.isCommon) "جمع قبض‌های پرداخت‌نشدهٔ مشاع" else "جمع قبض‌ها، سهم مشاع و شارژ")
+        Panel {
+            Column {
+                Hint(if (u.isCommon) "بدهی مشاع" else "بدهی این واحد" + if (u.resident.isNotBlank()) "، ${u.resident}" else "")
+                Text(if (debt > 0) Fa.money(debt, toman) else "بدون بدهی", style = MaterialTheme.typography.headlineSmall)
+            }
+            if (debt > 0 && !u.isCommon) listOf(
+                "قبض‌های خود واحد" to Engine.ownBills(s, u.id).sumOf { it.amount }, "سهم از مشاع" to Engine.openShares(s, u.id).sumOf { it.second }, "شارژ" to Engine.openCharges(s, u.id).sumOf { it.second },
+            ).filter { it.second > 0 }.forEach { (k, v) -> HorizontalDivider(); KeyValue(k, Fa.money(v, toman)) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!u.isCommon) OutlinedButton({
@@ -90,22 +94,19 @@ private fun SlotCard(s: AppState, u: AptUnit, type: BillType, nav: Nav, today: L
     val b = Engine.current(s, u.id, type)
     val c = LocalContext.current
     Panel(onClick = { nav.go("slot:${u.id}:$type") }) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            KindTile(IdKind.of(type))
-            Text(type.fa, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            b?.let { StatusText(Engine.status(s, it, today)) }
-        }
-        if (b == null) {
-            if (type in u.ids) Hint("منتظر پیامک قبض با شناسهٔ ${u.ids[type]}")
-            else TextButton({ nav.go("edit:${u.id}") }, contentPadding = PaddingValues(0.dp)) { Text("ثبت شناسه") }
-        } else {
-            val st = Engine.status(s, b, today)
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(Fa.money(b.amount, s.settings.toman), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                b.due?.let { Hint("مهلت ${Fa.date(it)}") }
+        val st = b?.let { Engine.status(s, it, today) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            KindTile(IdKind.of(type), 42.dp)
+            Column(Modifier.weight(1f)) {
+                Text(type.fa + if (b != null) "، ${Fa.money(b.amount, s.settings.toman)}" else "", style = MaterialTheme.typography.titleMedium)
+                if (b != null && st != null) Text(st.fa + (b.due?.let { "، مهلت ${Fa.date(it)}" } ?: ""), style = MaterialTheme.typography.bodySmall, color = statusColor(st))
+                else Hint(u.ids[type]?.let { "منتظر پیامک قبض با شناسهٔ $it" } ?: "شناسه ثبت نشده")
             }
+            if (b == null && type !in u.ids) TextButton({ nav.go("edit:${u.id}") }) { Text("ثبت شناسه") }
+        }
+        if (b != null && st != Status.PAID) {
             AnomalyLine(s, b)
-            if (st != Status.PAID) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button({ openPayApp(c, s, b, nav) }) { Text("پرداخت") }
                 OutlinedButton({ nav.update { x -> Engine.replace(x, b.copy(paidAt = System.currentTimeMillis())) }; nav.message("قبض ${type.fa} پرداخت‌شده ثبت شد") }) { Text("پرداخت شد") }
             }

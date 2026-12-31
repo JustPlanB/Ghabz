@@ -1,250 +1,281 @@
 package ir.ghabz.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
-import androidx.compose.ui.geometry.*
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import androidx.compose.ui.window.Dialog
+import ir.ghabz.app.BuildConfig
 import ir.ghabz.app.core.*
+import ir.ghabz.app.out.Report
+import ir.ghabz.app.out.UpdateState
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 const val MAX_PER_FLOOR = 4
+private val LINE = 3.dp
+private val boxShape = RoundedCornerShape(18.dp)
+private val dueColor = Color(0xFFEE9A4D)
+private val lateColor = Color(0xFFDC635C)
 
 @Composable
-fun Home(s: AppState, nav: Nav, smsGranted: Boolean, today: LocalDate) {
-    var editing by rememberSaveable { mutableStateOf(false) }
-    var removing by remember { mutableStateOf<AptUnit?>(null) }
-    val unpaid = Engine.unpaidBills(s)
-    val overdue = unpaid.count { Engine.status(s, it, today) == Status.OVERDUE }
+fun Home(s: AppState, nav: Nav, smsGranted: Boolean, today: LocalDate, up: UpdateState = UpdateState(), menuOpen: Boolean = false, updateOpen: Boolean = false) {
+    val c = LocalContext.current
+    val drawer = rememberDrawerState(if (menuOpen) DrawerValue.Open else DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    var showUpdate by remember { mutableStateOf(updateOpen) }
+    fun close() { scope.launch { drawer.close() } }
+    BackHandler(drawer.isOpen) { close() }
 
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Scene.skyTop, .55f to Scene.skyMid, 1f to Scene.skyLow))) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).systemBarsPadding()) {
-            CompositionLocalProvider(LocalContentColor provides Scene.ink) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    IconButton({ nav.go("inbox") }) {
-                        BadgedBox({ if (s.inbox.isNotEmpty()) Badge { Text(Fa.digits("${s.inbox.size}")) } }) { Icon(Icons.Rounded.Sms, "پیامک‌های نیازمند بررسی") }
-                    }
-                    IconButton({ nav.go("scan:") }) { Icon(Icons.Rounded.DocumentScanner, "اسکن شناسه‌ها") }
-                    IconButton({ nav.go("charges") }) { Icon(Icons.Rounded.Payments, "شارژ ماهانه") }
-                    IconButton({ editing = !editing }) { Icon(if (editing) Icons.Rounded.Check else Icons.Rounded.Edit, if (editing) "پایان ویرایش" else "کم و زیاد کردن واحدها") }
-                    IconButton({ nav.go("settings") }) { Icon(Icons.Rounded.Settings, "تنظیمات") }
-                }
-                Column(Modifier.padding(horizontal = 20.dp)) {
-                    Text(s.settings.buildingName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (unpaid.isEmpty()) Text("قبض پرداخت‌نشده‌ای نیست", style = MaterialTheme.typography.headlineSmall)
-                    else {
-                        Text(Fa.money(unpaid.sumOf { it.amount }, s.settings.toman), style = MaterialTheme.typography.headlineMedium)
-                        Text(
-                            Fa.digits("${unpaid.size}") + " قبض پرداخت‌نشده" + if (overdue > 0) "، ${Fa.digits("$overdue")} مورد گذشته از مهلت" else "",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+    // صفحه راست‌چین است، پس منو از راست باز می‌شود؛ با دکمه یا کشیدن به چپ
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        drawerContent = {
+            Menu(s, up, { r -> close(); nav.go(r) }, {
+                close(); runCatching { Report.share(c, Report.write(c, s, null, today)) }.onFailure { nav.message("ساخت PDF انجام نشد") }
+            }, { close(); if (up.release != null) showUpdate = true else nav.checkUpdate { showUpdate = true } })
+        },
+    ) {
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).systemBarsPadding().padding(horizontal = 14.dp)) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                val dot = s.inbox.isNotEmpty() || up.release != null
+                IconButton({ scope.launch { drawer.open() } }) {
+                    Box {
+                        Icon(Icons.Rounded.Menu, if (dot) "منو، مورد تازه دارد" else "منو", Modifier.size(28.dp))
+                        if (dot) Box(Modifier.align(Alignment.TopEnd).offset(3.dp, (-1).dp).size(10.dp).background(lateColor, RoundedCornerShape(50)))
                     }
                 }
+                Text(s.settings.buildingName, Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (!smsGranted) Surface(Modifier.padding(horizontal = 20.dp).padding(top = 14.dp), shape = RoundedCornerShape(14.dp), color = Color.White, contentColor = Scene.ink) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("برای ثبت خودکار قبض‌ها، اجازهٔ خواندن پیامک لازم است. پیامک‌ها از گوشی بیرون نمی‌روند؛ برنامه اصلاً به اینترنت دسترسی ندارد.", style = MaterialTheme.typography.bodyMedium)
-                    Button(nav.askSms, colors = ButtonDefaults.buttonColors(Color(0xFF5766AC), Color.White)) { Text("اجازه می‌دهم") }
+            if (!smsGranted) Notice {
+                Text("برای ثبت خودکار قبض‌ها، اجازهٔ خواندن پیامک لازم است. پیامک‌ها از گوشی بیرون نمی‌روند.", style = MaterialTheme.typography.bodyMedium)
+                Button(nav.askSms) { Text("اجازه می‌دهم") }
+            }
+            if (s.allUnits.all { it.ids.isEmpty() }) Notice {
+                Text("ورود همهٔ شناسه‌ها با عکس", style = MaterialTheme.typography.titleSmall)
+                Hint("از فهرست شناسه‌ها عکس بگیرید تا هر عدد سر جای خودش برود.")
+                Button({ nav.go("scan:") }) { Text("اسکن شناسه‌ها") }
+            }
+            val line = gridColor()
+            Column(Modifier.fillMaxWidth().clip(boxShape).background(MaterialTheme.colorScheme.surfaceContainerLow).border(LINE, line, boxShape).padding(LINE)) {
+                s.floors.forEachIndexed { i, f ->
+                    if (i > 0) Box(Modifier.fillMaxWidth().height(LINE).background(line))
+                    Floor(s, f, today, line) { nav.go("unit:$it") }
                 }
             }
-
-            if (s.allUnits.all { it.ids.isEmpty() }) Surface({ nav.go("scan:") }, Modifier.padding(horizontal = 20.dp).padding(top = 14.dp), shape = RoundedCornerShape(14.dp), color = Color.White, contentColor = Scene.ink) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Rounded.DocumentScanner, null)
-                    Column { Text("ورود همهٔ شناسه‌ها با عکس", style = MaterialTheme.typography.titleSmall); Text("از فهرست شناسه‌ها عکس بگیرید تا هر عدد سر جای خودش برود.", style = MaterialTheme.typography.bodySmall) }
-                }
+            Spacer(Modifier.height(12.dp))
+            Box(Modifier.fillMaxWidth().clip(boxShape).background(MaterialTheme.colorScheme.surfaceContainerLow).border(LINE, line, boxShape).padding(LINE)) {
+                Cell(s, s.common, 1, today, Modifier.fillMaxWidth()) { nav.go("unit:$COMMON_ID") }
             }
-            Column(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp)) {
-                Roof(editing, { nav.update(Engine::addFloor) })
-                Column(Modifier.fillMaxWidth()) {
-                    s.floors.forEach { f ->
-                        Floor(s, f, editing, today, { nav.go("unit:$it") }, { nav.update { st -> Engine.addUnit(st, f) } }, { removing = it })
-                    }
-                }
-                Ground(s, today) { nav.go("unit:$COMMON_ID") }
-            }
-            Column(Modifier.fillMaxWidth().background(Scene.ground).padding(horizontal = 20.dp, vertical = 14.dp)) { Legend() }
+            Legend()
         }
     }
-    removing?.let { u ->
-        Confirm("حذف ${u.name}", "شناسه‌ها و همهٔ قبض‌های این واحد هم حذف می‌شوند.", "حذف واحد", { removing = null }) { nav.update { Engine.removeUnit(it, u.id) } }
-    }
+    if (showUpdate && up.release != null) UpdateBox(up, nav) { showUpdate = false }
 }
 
 @Composable
-private fun Roof(editing: Boolean, addFloor: () -> Unit) {
-    Column(Modifier.fillMaxWidth()) {
-        if (editing) Button(
-            addFloor, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp),
-            colors = ButtonDefaults.buttonColors(Color.White, Scene.ink),
-        ) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(6.dp)); Text("افزودن طبقه") }
-        // روف‌گاردن: پرگولای چوبی، پنل خورشیدی و گیاه
-        else Canvas(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 14.dp)) {
-            val u = 1.dp.toPx(); val w = size.width; val h = size.height
-            val px = w * .56f; val pw = w * .34f
-            drawRect(Scene.wall, Offset(px + pw * .12f, h * .38f), Size(pw * .76f, h * .62f))
-            drawRect(Scene.led.copy(alpha = .85f), Offset(px + pw * .2f, h * .5f), Size(pw * .6f, h * .5f))
-            for (i in 0..3) drawRect(Scene.wood, Offset(px + pw * i / 3f - (if (i == 3) 3 * u else 0f), h * .22f), Size(3 * u, h * .78f))
-            drawRect(Scene.slab, Offset(px - 6 * u, h * .16f), Size(pw + 12 * u, 5 * u))
-            for (i in 0..1) {
-                val x = w * (.08f + i * .17f)
-                val p = Path().apply { moveTo(x, h * .86f); lineTo(x + w * .13f, h * .86f); lineTo(x + w * .15f, h * .48f); lineTo(x + w * .03f, h * .48f); close() }
-                drawPath(p, Color(0xFFA9C3EE)); drawPath(p, Color(0xFFFFFFFF), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2f * u))
-                drawLine(Color(0xFFFFFFFF), Offset(x + w * .015f, h * .67f), Offset(x + w * .14f, h * .67f), u)
-            }
-            for (i in 0..4) drawCircle(Scene.leaf, (5 + i % 2 * 2) * u, Offset(w * .43f + i * 8 * u, h - 5 * u))
+private fun Notice(content: @Composable ColumnScope.() -> Unit) = Column(
+    Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(boxShape).background(MaterialTheme.colorScheme.surfaceContainerLow).padding(16.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp), content = content,
+)
+
+@Composable
+private fun Menu(s: AppState, up: UpdateState, go: (String) -> Unit, pdf: () -> Unit, update: () -> Unit) = ModalDrawerSheet(
+    Modifier.width(292.dp), drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp),
+    drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow, drawerTonalElevation = 0.dp, windowInsets = WindowInsets(0),
+) {
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+        Column(Modifier.padding(20.dp)) {
+            Text(s.settings.buildingName, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Hint("${Fa.digits("${s.units.size}")} واحد و مشاع")
         }
-        Slab()
+        HorizontalDivider(Modifier.padding(bottom = 8.dp))
+        Item(Icons.Outlined.DocumentScanner, "اسکن شناسه‌ها", { go("scan:") })
+        Item(Icons.Outlined.Edit, "ویرایش واحدها", { go("units") })
+        Item(Icons.Outlined.Sms, "پیامک‌های بررسی‌نشده", { go("inbox") }) {
+            if (s.inbox.isNotEmpty()) { Spacer(Modifier.weight(1f)); Badge(containerColor = lateColor, contentColor = Color.White) { Text(Fa.digits("${s.inbox.size}"), Modifier.padding(horizontal = 3.dp)) } }
+        }
+        Item(Icons.Outlined.Payments, "شارژ ماهانه", { go("charges") })
+        Item(Icons.Outlined.PictureAsPdf, "گزارش PDF", pdf)
+        Item(Icons.Outlined.SaveAlt, "پشتیبان و بازگردانی", { go("backup") })
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Item(Icons.Outlined.Tune, "تنظیمات", { go("settings") })
+        Item(Icons.Outlined.Sync, "بروزرسانی", update) {
+            if (up.release != null) Box(Modifier.size(11.dp).background(lateColor, RoundedCornerShape(50)).semantics { contentDescription = "نسخهٔ تازه آماده است" })
+            Spacer(Modifier.weight(1f))
+            Hint("نسخهٔ ${up.release?.version ?: BuildConfig.VERSION_NAME}")
+        }
+        Spacer(Modifier.height(12.dp))
     }
 }
 
-/** لبهٔ سفید کنسول با نوار نور زیر آن */
 @Composable
-private fun Slab() = Column {
-    Box(Modifier.fillMaxWidth().height(7.dp).background(Brush.verticalGradient(listOf(Scene.slab, Scene.slabEdge)), RoundedCornerShape(2.dp)))
-    Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(2.dp).background(Scene.led))
+private fun Item(icon: ImageVector, title: String, onClick: () -> Unit, extra: @Composable RowScope.() -> Unit = {}) = Row(
+    Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+) {
+    Icon(icon, null, tint = ButtonBlue)
+    Text(title, style = MaterialTheme.typography.titleSmall)
+    extra()
 }
 
 @Composable
-private fun Floor(s: AppState, floor: Int, editing: Boolean, today: LocalDate, open: (String) -> Unit, add: () -> Unit, remove: (AptUnit) -> Unit) {
+private fun Floor(s: AppState, floor: Int, today: LocalDate, line: Color, open: (String) -> Unit) {
     val (right, left) = s.floorSides(floor)
-    val n = right.size + left.size
-    Column {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(IntrinsicSize.Min).background(Scene.wall)) {
-            right.forEach { Flat(s, it, n, editing, today, Modifier.weight(1f), open, remove) }
-            // هستهٔ راه‌پله با لوورهای چوبی
-            Column(
-                Modifier.width(if (editing) 48.dp else 24.dp).fillMaxHeight().background(Scene.woodDark).drawBehind {
-                    var x = 0f; val st = 4.dp.toPx(); while (x < size.width) { drawRect(Scene.wood, Offset(x, 0f), Size(st * .68f, size.height)); x += st }
-                },
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-            ) {
-                Text(Fa.digits("$floor"), Modifier.background(Color.White, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp).semantics { contentDescription = "طبقهٔ $floor" }, color = Scene.ink, style = MaterialTheme.typography.labelLarge)
-                if (editing && n < MAX_PER_FLOOR) IconButton(add) { Icon(Icons.Rounded.Add, "افزودن واحد به طبقهٔ $floor", Modifier.background(Color.White, RoundedCornerShape(50)).padding(3.dp), tint = Scene.ink) }
-            }
-            left.forEach { Flat(s, it, n, editing, today, Modifier.weight(1f), open, remove) }
-            if (n == 1) Spacer(Modifier.weight(1f))
+    val units = right + left
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        units.forEachIndexed { i, u ->
+            if (i > 0) Box(Modifier.width(LINE).fillMaxHeight().background(line))
+            Cell(s, u, units.size, today, Modifier.weight(1f).fillMaxHeight()) { open(u.id) }
         }
-        Slab()
+        if (units.size == 1) { Box(Modifier.width(LINE).fillMaxHeight().background(line)); Spacer(Modifier.weight(1f)) }
     }
 }
 
 private fun paneStatus(s: AppState, u: AptUnit, t: BillType, today: LocalDate): Status? =
     Engine.current(s, u.id, t)?.let { Engine.status(s, it, today) }
 
-private fun describe(s: AppState, u: AptUnit, today: LocalDate) = buildString {
-    append(u.name).append("، ")
-    val d = Engine.debt(s, u.id)
-    append(if (d > 0) "بدهی ${Fa.money(d, s.settings.toman)}" else "بدون بدهی")
-    BillType.entries.forEach { t -> paneStatus(s, u, t, today)?.takeIf { it != Status.PAID }?.let { append("، ${t.fa} ${it.fa}") } }
-}
-
+/** یک واحد: نام و پنج نشان؛ مبلغ فقط در صفحهٔ خود واحد نوشته می‌شود */
 @Composable
-private fun Flat(s: AppState, u: AptUnit, perFloor: Int, editing: Boolean, today: LocalDate, modifier: Modifier, open: (String) -> Unit, remove: (AptUnit) -> Unit) {
-    val label = describe(s, u, today)
-    val debt = Engine.debt(s, u.id)
+private fun Cell(s: AppState, u: AptUnit, perFloor: Int, today: LocalDate, modifier: Modifier, open: () -> Unit) {
     val tight = perFloor > 2
-    Box(modifier) {
-        Column(
-            Modifier.fillMaxWidth().clickable { open(u.id) }.clearAndSetSemantics { contentDescription = label; role = Role.Button }
-                .background(Brush.linearGradient(listOf(Scene.glassHi, Scene.wall, Scene.wallAlt)))
-                .padding(horizontal = if (tight) 4.dp else 8.dp).padding(top = 7.dp, bottom = 13.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            if (tight) Text(u.name, color = Scene.ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(u.name, Modifier.weight(1f), color = Scene.ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val label = u.name + BillType.entries.joinToString("") { t -> paneStatus(s, u, t, today)?.takeIf { it != Status.PAID }?.let { "، ${t.fa} ${it.fa}" } ?: "" }
+    Column(
+        modifier.clickable(onClick = open).clearAndSetSemantics { contentDescription = label; role = Role.Button }
+            .padding(horizontal = if (tight) 5.dp else 11.dp).padding(top = 9.dp, bottom = 13.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        Text(u.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = if (tight) 2 else 1, overflow = TextOverflow.Ellipsis)
+        IdKind.entries.chunked(if (tight) 2 else 5).forEach { r ->
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                r.forEach { Pane(it, u, it.bill?.let { t -> paneStatus(s, u, t, today) }, Modifier.weight(1f), if (tight) 28.dp else 35.dp) }
+                if (tight && r.size == 1) Spacer(Modifier.weight(1f))
             }
-            IdKind.entries.chunked(if (tight) 2 else 5).forEach { r ->
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    r.forEach { Pane(it, u, it.bill?.let { t -> paneStatus(s, u, t, today) }, Modifier.weight(1f), if (tight) 28.dp else 32.dp) }
-                    if (tight && r.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-            Text(
-                if (debt > 0) (if (tight) Fa.num(if (s.settings.toman) debt / 10 else debt) else Fa.money(debt, s.settings.toman)) else "بدون بدهی",
-                color = if (debt > 0) Scene.ink else Scene.soft, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-        }
-        // نردهٔ شیشه‌ای تراس
-        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(9.dp).background(Color(0x59A6DCF4)).drawBehind { drawLine(Color(0xFFFFFFFF), Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) })
-        if (editing) IconButton({ remove(u) }, Modifier.align(Alignment.TopEnd)) {
-            Icon(Icons.Rounded.Close, "حذف ${u.name}", Modifier.background(Color.White, RoundedCornerShape(50)).padding(3.dp), tint = Color(0xFFB84A44))
         }
     }
 }
 
-private val due = Color(0xFFEE9A4D)
-private val late = Color(0xFFDC635C)
-
-/** هر پنجره یک ردیف جدول شناسه‌هاست با همان رنگ و نشان؛ کم‌رنگ یعنی هنوز شناسه ندارد، علامت گوشه یعنی قبض پرداخت‌نشده */
+/** همان رنگ و نشان جدول شناسه‌ها؛ کم‌رنگ یعنی هنوز شناسه ندارد، دورخط و علامت یعنی پرداخت‌نشده */
 @Composable
-private fun Pane(kind: IdKind, unit: AptUnit, status: Status?, modifier: Modifier = Modifier, height: Dp) {
+private fun Pane(kind: IdKind, unit: AptUnit, status: Status?, modifier: Modifier, height: Dp) {
+    val dark = LocalDark.current
+    val box = MaterialTheme.colorScheme.surfaceContainerLow
     val on = status != null || unit.code(kind) != null
-    val shape = RoundedCornerShape(5.dp)
-    val alert = when (status) { Status.OVERDUE -> late; Status.DUE -> due; else -> null }
+    val shape = RoundedCornerShape(7.dp)
+    val alert = when (status) { Status.OVERDUE -> lateColor; Status.DUE -> dueColor; else -> null }
     Box(modifier.height(height)) {
         Box(
-            Modifier.fillMaxSize().clip(shape).background(if (on) kind.bg else kind.bg.copy(alpha = .32f).compositeOver(Scene.wall))
-                .drawBehind { if (on) drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = .35f), Color.Transparent), endY = size.height * .5f)) }
-                .then(if (alert != null) Modifier.border(2.dp, alert, shape) else Modifier),
-            Alignment.Center,
-        ) { Icon(kind.painter(), null, Modifier.fillMaxSize().padding(4.dp), tint = if (on) kind.ink else kind.ink.copy(alpha = .28f)) }
-        if (alert != null) Box(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-4).dp).size(14.dp).background(alert, RoundedCornerShape(50)).border(1.5.dp, Color.White, RoundedCornerShape(50)), Alignment.Center) {
-            Canvas(Modifier.size(8.dp)) { drawLine(Color.White, Offset(size.width / 2, size.height * .1f), Offset(size.width / 2, size.height * .58f), 1.6.dp.toPx()); drawCircle(Color.White, .9.dp.toPx(), Offset(size.width / 2, size.height * .88f)) }
-        }
-    }
-}
-
-/** همکف: لابی شیشه‌ای و مشاع */
-@Composable
-private fun Ground(s: AppState, today: LocalDate, open: () -> Unit) {
-    val u = s.common
-    val label = describe(s, u, today)
-    val debt = Engine.ownBills(s, COMMON_ID).sumOf { it.amount }
-    Row(
-        Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.White, Scene.wallAlt))).clickable(onClick = open).clearAndSetSemantics { contentDescription = label; role = Role.Button }
-            .height(IntrinsicSize.Min).padding(horizontal = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Column(Modifier.weight(1f).padding(vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(u.name, color = Scene.ink, style = MaterialTheme.typography.titleMedium)
-                Text(if (debt > 0) Fa.money(debt, s.settings.toman) else "بدون بدهی", color = Scene.ink, style = MaterialTheme.typography.labelLarge)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                IdKind.entries.forEach { Pane(it, u, it.bill?.let { t -> paneStatus(s, u, t, today) }, Modifier.weight(1f), 38.dp) }
-            }
-        }
-        // لابی روشن با درِ شیشه‌ای
-        Canvas(Modifier.width(62.dp).fillMaxHeight()) {
-            val p = 1.dp.toPx(); val w = size.width; val h = size.height
-            drawRect(Scene.wood, Offset(-3 * p, h * .1f), Size(w + 6 * p, 6 * p))
-            drawRect(Brush.verticalGradient(listOf(Scene.led, Color(0xFFFBDDA8))), Offset(0f, h * .1f + 6 * p), Size(w, h))
-            for (x in listOf(0f, w * .5f, w)) drawLine(Color(0xFFB79A7C), Offset(x, h * .1f + 6 * p), Offset(x, h), 2.5f * p)
-            drawLine(Color(0xFFB79A7C), Offset(w * .42f, h * .5f), Offset(w * .42f, h * .74f), 2 * p); drawLine(Color(0xFFB79A7C), Offset(w * .58f, h * .5f), Offset(w * .58f, h * .74f), 2 * p)
+            Modifier.fillMaxSize().background(if (on) kind.bg else kind.bg.copy(alpha = if (dark) .13f else .28f).compositeOver(box), shape)
+                .then(if (alert != null) Modifier.border(2.5.dp, alert, shape) else Modifier), Alignment.Center,
+        ) { Icon(kind.painter(), null, Modifier.fillMaxSize().padding(5.dp), tint = if (on) kind.ink else if (dark) kind.bg.copy(alpha = .55f) else kind.ink.copy(alpha = .33f)) }
+        if (alert != null) Box(Modifier.align(Alignment.TopEnd).offset(4.dp, (-6).dp).size(16.dp).background(alert, RoundedCornerShape(50)).border(1.5.dp, box, RoundedCornerShape(50)), Alignment.Center) {
+            Canvas(Modifier.size(8.dp)) { drawLine(Color.White, Offset(size.width / 2, size.height * .08f), Offset(size.width / 2, size.height * .58f), 1.7.dp.toPx()); drawCircle(Color.White, 1.dp.toPx(), Offset(size.width / 2, size.height * .9f)) }
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Legend() = FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    listOf(due to "پرداخت‌نشده", late to "گذشته از مهلت", Color(0xFFEDF6FB) to "کم‌رنگ: شناسه ثبت نشده").forEach { (c, t) ->
+private fun Legend() = FlowRow(Modifier.padding(horizontal = 6.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    listOf(dueColor to "پرداخت‌نشده", lateColor to "گذشته از مهلت", null to "کم‌رنگ: شناسه ثبت نشده").forEach { (c, t) ->
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.size(12.dp).background(c, RoundedCornerShape(50)))
-            Text(t, color = Scene.ink, style = MaterialTheme.typography.labelMedium)
+            if (c != null) Box(Modifier.size(10.dp).background(c, RoundedCornerShape(50)))
+            Hint(t)
         }
+    }
+}
+
+private fun mb(bytes: Long) = Fa.digits("%.1f".format(java.util.Locale.US, bytes / 1_000_000.0)).replace('.', '٫')
+
+@Composable
+private fun UpdateBox(up: UpdateState, nav: Nav, close: () -> Unit) = Dialog(close) {
+    val r = up.release ?: return@Dialog
+    Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column {
+                Text("نسخهٔ ${r.version} آماده است", style = MaterialTheme.typography.titleLarge)
+                Hint("نسخهٔ فعلی شما ${BuildConfig.VERSION_NAME} است. حجم: ${mb(r.size)} مگابایت")
+            }
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                r.notes.forEach { n ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.padding(top = 9.dp).size(7.dp).background(ButtonBlue, RoundedCornerShape(2.dp))); Text(n, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            if (up.done != null) {
+                Pipe(up.percent)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("٪" + Fa.digits("${up.percent}"), style = MaterialTheme.typography.titleMedium)
+                    Hint(if (up.ready) "دانلود کامل شد" else "${mb(up.done)} از ${mb(r.size)} مگابایت")
+                }
+            }
+            if (up.failed) Text("دانلود کامل نشد. اینترنت را بررسی کنید و دوباره دانلود را بزنید.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (up.ready) Button(nav.installUpdate, Modifier.weight(1f)) { Text("نصب") }
+                else if (up.done == null) Button(nav.downloadUpdate, Modifier.weight(1f)) { Text("دانلود") }
+                OutlinedButton(close, Modifier.weight(1f)) { Text("بستن") }
+            }
+        }
+    }
+}
+
+/** نوار لوله‌ای؛ همیشه از چپ به راست پر می‌شود */
+@Composable
+private fun Pipe(percent: Int) = CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+    val round = RoundedCornerShape(50)
+    val line = MaterialTheme.colorScheme.outlineVariant
+    Box(
+        Modifier.fillMaxWidth().height(30.dp).clip(round).background(Brush.verticalGradient(0f to line, .45f to MaterialTheme.colorScheme.background)).border(1.5.dp, line, round).padding(4.dp)
+            .semantics { progressBarRangeInfo = ProgressBarRangeInfo(percent.toFloat(), 0f..100f) },
+    ) {
+        if (percent > 0) Box(Modifier.fillMaxHeight().widthIn(min = 22.dp).fillMaxWidth(percent / 100f).clip(round).background(ProgressGreen)
+            .background(Brush.verticalGradient(0f to Color.White.copy(alpha = .55f), .42f to Color.White.copy(alpha = .08f), 1f to Color.Black.copy(alpha = .08f))))
+    }
+}
+
+/** کم و زیاد کردن واحدها و طبقه‌ها */
+@Composable
+fun UnitsScreen(s: AppState, nav: Nav) {
+    var removing by remember { mutableStateOf<AptUnit?>(null) }
+    Page("ویرایش واحدها", nav) {
+        s.floors.forEach { f ->
+            val units = s.floorSides(f).let { it.first + it.second }
+            Panel {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("طبقهٔ ${Fa.digits("$f")}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    if (units.size < MAX_PER_FLOOR) FilledIconButton({ nav.update { Engine.addUnit(it, f) } }, shape = RoundedCornerShape(12.dp), colors = IconButtonDefaults.filledIconButtonColors(ButtonBlue, Color.White)) {
+                        Icon(Icons.Outlined.Add, "افزودن واحد به طبقهٔ $f")
+                    }
+                }
+                units.forEach { u ->
+                    Row(Modifier.fillMaxWidth().clickable { nav.go("edit:${u.id}") }, verticalAlignment = Alignment.CenterVertically) {
+                        Text(u.name + if (u.resident.isNotBlank()) "، ${u.resident}" else "", Modifier.weight(1f))
+                        IconButton({ removing = u }) { Icon(Icons.Rounded.Close, "حذف ${u.name}", tint = MaterialTheme.colorScheme.error) }
+                    }
+                }
+            }
+        }
+        Button({ nav.update(Engine::addFloor) }, Modifier.fillMaxWidth()) { Text("افزودن طبقه") }
+    }
+    removing?.let { u ->
+        Confirm("حذف ${u.name}", "شناسه‌ها و همهٔ قبض‌های این واحد هم حذف می‌شوند.", "حذف واحد", { removing = null }) { nav.update { Engine.removeUnit(it, u.id) } }
     }
 }

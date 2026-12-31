@@ -26,6 +26,10 @@ class Nav(
     val message: (String) -> Unit,
     val askSms: () -> Unit = {},
     val rescan: (Boolean) -> Unit = {},
+    /** بررسی نسخهٔ تازه؛ اگر بود تابع داده‌شده صدا زده می‌شود */
+    val checkUpdate: (() -> Unit) -> Unit = {},
+    val downloadUpdate: () -> Unit = {},
+    val installUpdate: () -> Unit = {},
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -50,11 +54,12 @@ fun Page(title: String, nav: Nav, actions: @Composable RowScope.() -> Unit = {},
 
 @Composable
 fun Panel(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(18.dp)
+    val border = androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant)
     val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     val inner: @Composable ColumnScope.() -> Unit = { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content) }
-    if (onClick != null) Card(onClick, modifier.fillMaxWidth(), shape = shape, colors = colors, content = inner)
-    else Card(modifier.fillMaxWidth(), shape = shape, colors = colors, content = inner)
+    if (onClick != null) Card(onClick, modifier.fillMaxWidth(), shape = shape, colors = colors, border = border, content = inner)
+    else Card(modifier.fillMaxWidth(), shape = shape, colors = colors, border = border, content = inner)
 }
 
 @Composable

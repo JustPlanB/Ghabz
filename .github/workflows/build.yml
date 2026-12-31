@@ -49,4 +49,9 @@ jobs:
           # با کلید دیگر، نسخه روی گوشی کاربر نصب نمی‌شود
           SIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
           "$SIGNER" verify --print-certs ghabz.apk | grep -q "$CERT" || { echo "::error::کلید امضا با نسخه‌های قبلی یکی نیست"; exit 1; }
-          gh release create "v$V" ghabz.apk --target "$GITHUB_SHA" --title "Ghabz $V" --notes "فایل ghabz.apk را روی نسخهٔ قبلی نصب کنید؛ داده‌ها می‌مانند."
+          C=$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts)
+          # latest.json را خود برنامه برای بروزرسانی می‌خواند (Updater)
+          jq -Rn --arg v "$V" --argjson c "$C" --argjson s "$(stat -c %s ghabz.apk)" --arg h "$(sha256sum ghabz.apk | cut -d' ' -f1)" \
+            '{version:$v,code:$c,size:$s,sha256:$h,notes:[inputs|select(length>0)]}' "notes/$V.txt" > latest.json
+          sed 's/^/- /' "notes/$V.txt" > body.md
+          gh release create "v$V" ghabz.apk latest.json --target "$GITHUB_SHA" --title "Ghabz $V" --notes-file body.md

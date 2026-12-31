@@ -21,24 +21,12 @@ import androidx.compose.ui.unit.*
 import ir.ghabz.app.R
 import ir.ghabz.app.core.*
 
-/** رنگ‌های نمای ساختمان */
-object Scene {
-    val skyTop = Color(0xFFC6DDF7)
-    val skyMid = Color(0xFFDDD6F3)
-    val skyLow = Color(0xFFFBDDD0)
-    val slab = Color(0xFFFFFFFF)
-    val slabEdge = Color(0xFFD9DDEA)
-    val wall = Color(0xFFF1EEF8)
-    val wallAlt = Color(0xFFE6E9F6)
-    val glassHi = Color(0xFFFBFAFE)
-    val wood = Color(0xFFEBCFAF)
-    val woodDark = Color(0xFFD9B790)
-    val led = Color(0xFFFFF0C9)
-    val leaf = Color(0xFFA9D6B4)
-    val ground = Color(0xFFD3DDEF)
-    val ink = Color(0xFF2E3550)
-    val soft = Color(0xFF6A7189)
-}
+/** تم شب روشن است؟ (انتخاب کاربر، نه فقط حالت گوشی) */
+val LocalDark = staticCompositionLocalOf { false }
+
+/** خط‌کشی بین واحدها: روز نزدیک به مشکی، شب طوسی */
+@Composable
+fun gridColor() = if (LocalDark.current) Color(0xFF8B8E96) else Color(0xFF33363D)
 
 /** رنگ هر ردیف، مثل جدول شناسه‌ها: زمینه و نشان */
 val IdKind.bg: Color
@@ -66,20 +54,20 @@ fun KindTile(k: IdKind, size: Dp = 40.dp) = Box(Modifier.size(size).background(k
 }
 
 private val light = lightColorScheme(
-    primary = Color(0xFF5766AC), onPrimary = Color.White, primaryContainer = Color(0xFFE1E5F8), onPrimaryContainer = Color(0xFF2E3550),
-    secondary = Color(0xFF55618C), secondaryContainer = Color(0xFFDDE2F7), onSecondaryContainer = Color(0xFF23293A),
-    background = Color(0xFFF7F6FB), onBackground = Color(0xFF2E3550), surface = Color(0xFFF7F6FB), onSurface = Color(0xFF2E3550),
-    surfaceVariant = Color(0xFFE4E7F1), onSurfaceVariant = Color(0xFF565E70), surfaceContainerLowest = Color.White, surfaceContainerLow = Color.White,
-    surfaceContainer = Color.White, surfaceContainerHigh = Color.White, surfaceContainerHighest = Color(0xFFE9ECF4),
-    outline = Color(0xFF8A91A3), outlineVariant = Color(0xFFD5DAE5), error = Color(0xFFB84A44),
+    primary = Color(0xFF1B76B3), onPrimary = Color.White, primaryContainer = Color(0xFFD8EEFB), onPrimaryContainer = Color(0xFF26304D),
+    secondary = Color(0xFF5D6781), secondaryContainer = Color(0xFFD8EEFB), onSecondaryContainer = Color(0xFF26304D),
+    background = Color(0xFFEEF1F8), onBackground = Color(0xFF26304D), surface = Color(0xFFEEF1F8), onSurface = Color(0xFF26304D),
+    surfaceVariant = Color(0xFFE2E7F2), onSurfaceVariant = Color(0xFF5D6781), surfaceContainerLowest = Color.White, surfaceContainerLow = Color.White,
+    surfaceContainer = Color.White, surfaceContainerHigh = Color.White, surfaceContainerHighest = Color(0xFFE2E7F2),
+    outline = Color(0xFF8A93A9), outlineVariant = Color(0xFFD3D9E8), error = Color(0xFFA8332D),
 )
 private val dark = darkColorScheme(
-    primary = Color(0xFFBAC4F2), onPrimary = Color(0xFF262D4A), primaryContainer = Color(0xFF33456F), onPrimaryContainer = Color(0xFFDCE3F3),
-    secondary = Color(0xFFB9C0DA), secondaryContainer = Color(0xFF343C54), onSecondaryContainer = Color(0xFFE4E7F1),
-    background = Color(0xFF131826), onBackground = Color(0xFFE6E9F2), surface = Color(0xFF131826), onSurface = Color(0xFFE6E9F2),
-    surfaceVariant = Color(0xFF2A3147), onSurfaceVariant = Color(0xFFABB3C7), surfaceContainerLowest = Color(0xFF1C2234), surfaceContainerLow = Color(0xFF1C2234),
-    surfaceContainer = Color(0xFF1C2234), surfaceContainerHigh = Color(0xFF232A3E), surfaceContainerHighest = Color(0xFF2A3147),
-    outline = Color(0xFF7D869C), outlineVariant = Color(0xFF343C54), error = Color(0xFFF7B5A8),
+    primary = Color(0xFF52B2EF), onPrimary = Color(0xFF0E1A28), primaryContainer = Color(0xFF23415A), onPrimaryContainer = Color(0xFFE9ECF6),
+    secondary = Color(0xFFA3ACC4), secondaryContainer = Color(0xFF23415A), onSecondaryContainer = Color(0xFFE9ECF6),
+    background = Color(0xFF141926), onBackground = Color(0xFFE9ECF6), surface = Color(0xFF141926), onSurface = Color(0xFFE9ECF6),
+    surfaceVariant = Color(0xFF2A3247), onSurfaceVariant = Color(0xFFA3ACC4), surfaceContainerLowest = Color(0xFF1D2435), surfaceContainerLow = Color(0xFF1D2435),
+    surfaceContainer = Color(0xFF1D2435), surfaceContainerHigh = Color(0xFF232B3F), surfaceContainerHighest = Color(0xFF2A3247),
+    outline = Color(0xFF77819A), outlineVariant = Color(0xFF38415A), error = Color(0xFFF7A59B),
 )
 
 val Vazir = FontFamily(
@@ -99,14 +87,14 @@ private fun type(): Typography {
 
 @Composable
 fun GhabzTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl, LocalDark provides darkTheme) {
         MaterialTheme(if (darkTheme) dark else light, typography = remember { type() }, content = content)
     }
 }
 
 @Composable
 fun statusColor(s: Status): Color {
-    val isDark = MaterialTheme.colorScheme.background.red < .5f
+    val isDark = LocalDark.current
     return when (s) {
         Status.PAID -> if (isDark) Color(0xFFB5E3BF) else Color(0xFF3A7A53)
         Status.DUE -> if (isDark) Color(0xFFFBE59C) else Color(0xFF8D611A)

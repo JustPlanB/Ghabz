@@ -22,10 +22,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import ir.ghabz.app.core.*
 import ir.ghabz.app.data.Store
+import ir.ghabz.app.out.UpdateState
+import ir.ghabz.app.out.Updater
 import ir.ghabz.app.sms.Sms
 import ir.ghabz.app.ui.*
 import kotlinx.coroutines.*
 import java.time.LocalDate
+import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
     private var granted by mutableStateOf(false)
@@ -55,16 +58,36 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun checkUpdate(found: () -> Unit) {
+        lifecycleScope.launch {
+            val ok = withContext(Dispatchers.IO) { Updater.check(true) }
+            when {
+                Updater.state.value.release != null -> found()
+                ok -> note = "برنامه به‌روز است"
+                else -> note = "اتصال به GitHub برقرار نشد. اینترنت را بررسی کنید."
+            }
+        }
+    }
+
+    // دانلود با بستن باکس یا چرخیدن صفحه قطع نمی‌شود
+    private fun downloadUpdate() { thread { Updater.download(applicationContext) } }
+    private fun installUpdate() { runCatching { Updater.install(this) }.onFailure { note = "نصب‌کنندهٔ اندروید باز نشد" } }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // نوار بالا و دکمه‌های پایین اندروید زمینهٔ ثابت دارند و برنامه واردشان نمی‌شود
-        enableEdgeToEdge(SystemBarStyle.auto(BARS, BARS_DARK), SystemBarStyle.auto(BARS, BARS_DARK))
         if (savedInstanceState == null) target = intent.getStringExtra("open")
-        if (Store.loadFailed) note = "دادهٔ برنامه خوانده نشد. از تنظیمات، پشتیبان را بازگردانی کنید."
+        if (Store.loadFailed) note = "دادهٔ برنامه خوانده نشد. از منو، پشتیبان را بازگردانی کنید."
         setContent {
             val s by Store.state.collectAsStateWithLifecycle()
-            GhabzTheme {
-                Root(s, granted, today, target, { target = null }, note, { note = null }, ::askSms, ::rescan, { note = it })
+            val up by Updater.state.collectAsStateWithLifecycle()
+            val dark = when (s.settings.theme) { ThemeMode.DAY -> false; ThemeMode.NIGHT -> true; ThemeMode.SYSTEM -> isSystemInDarkTheme() }
+            // نوار بالا و دکمه‌های پایین اندروید زمینهٔ ثابت دارند، با تم برنامه هماهنگ‌اند و برنامه واردشان نمی‌شود
+            LaunchedEffect(dark) {
+                val style = if (dark) SystemBarStyle.dark(BARS_DARK) else SystemBarStyle.light(BARS, BARS)
+                enableEdgeToEdge(style, style)
+            }
+            GhabzTheme(dark) {
+                Root(s, granted, today, target, { target = null }, note, { note = null }, ::askSms, ::rescan, { note = it }, up, ::checkUpdate, ::downloadUpdate, ::installUpdate)
             }
         }
     }
@@ -81,12 +104,13 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             if (Sms.granted(applicationContext)) runCatching { Sms.catchUp(applicationContext) }
             Store.update { Engine.issueCharge(it, LocalDate.now()) }
+            Updater.check(false)
         }
     }
 }
 
-private const val BARS = 0xFFC6DDF7.toInt()
-private const val BARS_DARK = 0xFF131826.toInt()
+private const val BARS = 0xFFE6EAF4.toInt()
+private const val BARS_DARK = 0xFF10141F.toInt()
 
 @Composable
 private fun Modifier.safeDrawingPaddingBars() = windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
@@ -95,12 +119,13 @@ private fun Modifier.safeDrawingPaddingBars() = windowInsetsPadding(WindowInsets
 fun Root(
     s: AppState, granted: Boolean, today: LocalDate, target: String?, targetDone: () -> Unit, note: String?, noteDone: () -> Unit,
     askSms: () -> Unit, rescan: (Boolean) -> Unit, message: (String) -> Unit,
+    up: UpdateState = UpdateState(), checkUpdate: (() -> Unit) -> Unit = {}, downloadUpdate: () -> Unit = {}, installUpdate: () -> Unit = {},
 ) {
     var stack by rememberSaveable(stateSaver = listSaver({ it }, { it })) { mutableStateOf(listOf("home")) }
     val holder = rememberSaveableStateHolder()
     val nav = remember {
         Nav({ if (stack.last() != it) stack = stack + it }, { if (stack.size > 1) { holder.removeState("${stack.size}${stack.last()}"); stack = stack.dropLast(1) } },
-            { f -> runCatching { Store.update(f) }.onFailure { message("ذخیره نشد؛ حافظهٔ گوشی را بررسی کنید") } }, message, askSms, rescan)
+            { f -> runCatching { Store.update(f) }.onFailure { message("ذخیره نشد؛ حافظهٔ گوشی را بررسی کنید") } }, message, askSms, rescan, checkUpdate, downloadUpdate, installUpdate)
     }
     LaunchedEffect(target) { if (target != null) { stack = listOf("home", if (target == "inbox") "inbox" else "unit:$target"); targetDone() } }
     BackHandler(stack.size > 1) { nav.back() }
@@ -108,10 +133,10 @@ fun Root(
     val scope = rememberCoroutineScope()
     LaunchedEffect(note) { if (note != null) { val n = note; noteDone(); snack.currentSnackbarData?.dismiss(); scope.launch { snack.showSnackbar(n) } } }
 
-    Surface(Modifier.fillMaxSize().background(Color(if (isSystemInDarkTheme()) BARS_DARK else BARS)).safeDrawingPaddingBars(), color = MaterialTheme.colorScheme.background) {
+    Surface(Modifier.fillMaxSize().background(Color(if (LocalDark.current) BARS_DARK else BARS)).safeDrawingPaddingBars(), color = MaterialTheme.colorScheme.background) {
         Box {
             AnimatedContent(stack, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "page", contentKey = { "${it.size}${it.last()}" }) { st ->
-                holder.SaveableStateProvider("${st.size}${st.last()}") { Screen(st.last(), s, nav, granted, today) }
+                holder.SaveableStateProvider("${st.size}${st.last()}") { Screen(st.last(), s, nav, granted, today, up) }
             }
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
         }
@@ -119,11 +144,13 @@ fun Root(
 }
 
 @Composable
-fun Screen(route: String, s: AppState, nav: Nav, granted: Boolean, today: LocalDate) {
+fun Screen(route: String, s: AppState, nav: Nav, granted: Boolean, today: LocalDate, up: UpdateState = UpdateState()) {
     val a = route.split(":")
     val unit = a.getOrNull(1)?.let(s::unit)
     when (a[0]) {
-        "home" -> Home(s, nav, granted, today)
+        "home" -> Home(s, nav, granted, today, up)
+        "units" -> UnitsScreen(s, nav)
+        "backup" -> BackupScreen(s, nav, today)
         "unit" -> if (unit != null) UnitScreen(s, unit, nav, today) else Gone(nav)
         "edit" -> if (unit != null) UnitEditScreen(s, unit, nav, granted) else Gone(nav)
         "slot" -> if (unit != null) SlotScreen(s, unit, BillType.valueOf(a[2]), nav, today) else Gone(nav)
@@ -132,7 +159,7 @@ fun Screen(route: String, s: AppState, nav: Nav, granted: Boolean, today: LocalD
         "scan" -> ScanScreen(s, unit, nav)
         "inbox" -> InboxScreen(s, nav)
         "charges" -> ChargesScreen(s, nav, today)
-        "settings" -> SettingsScreen(s, nav, granted, today)
+        "settings" -> SettingsScreen(s, nav, granted)
         "payapp" -> PayAppScreen(s, nav)
     }
 }

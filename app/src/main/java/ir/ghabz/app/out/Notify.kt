@@ -72,7 +72,7 @@ object Notify {
         val open = Intent(c, MainActivity::class.java).putExtra("open", target).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val n = NotificationCompat.Builder(c, channel).setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(Fa.digits(title)).setContentText(Fa.digits(text)).setStyle(NotificationCompat.BigTextStyle().bigText(Fa.digits(text)))
-            .setColor(0xFF5766AC.toInt()).setAutoCancel(true)
+            .setColor(0xFF52B2EF.toInt()).setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(c, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             .build()
         NotificationManagerCompat.from(c).notify(id, n)

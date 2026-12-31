@@ -93,6 +93,9 @@ data class InboxItem(
 data class Seen(val hash: String, val at: Long)
 
 @Serializable
+enum class ThemeMode(val fa: String) { DAY("روز"), NIGHT("شب"), SYSTEM("مطابق گوشی") }
+
+@Serializable
 data class Settings(
     val buildingName: String = "ساختمان من",
     val toman: Boolean = true,
@@ -102,6 +105,7 @@ data class Settings(
     /** شارژ ماهانهٔ هر واحد به ریال؛ صفر یعنی خاموش */
     val monthlyCharge: Long = 0,
     val payApp: String? = null,
+    val theme: ThemeMode = ThemeMode.SYSTEM,
 )
 
 @Serializable

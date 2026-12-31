@@ -58,21 +58,50 @@ class ScreenTest {
     @Test fun home() {
         shot("home") { "home" }
         rule.onNodeWithContentDescription("واحد ۳", substring = true).assertHasClickAction()
-        rule.onNodeWithContentDescription("کم و زیاد کردن واحدها").performClick()
-        rule.onNodeWithText("افزودن طبقه").performClick()
+        // هیچ مبلغی در صفحهٔ اصلی نیست
+        rule.onAllNodesWithText("تومان", substring = true).assertCountEquals(0)
+    }
+    @Test fun homeNight() = shot("home-night", true) { "home" }
+
+    private val release = ir.ghabz.app.out.Release("9.9.9", 999, 1_700_000, "", listOf("تغییر اول", "تغییر دوم"))
+    private fun update(name: String, dark: Boolean, up: ir.ghabz.app.out.UpdateState, menu: Boolean) {
+        rule.setContent { GhabzTheme(dark) { Home(state, nav, true, today, up, menuOpen = menu, updateOpen = !menu) } }
+        if (menu) rule.onRoot().captureRoboImage("build/shots/$name.png") else rule.onNode(isDialog()).captureRoboImage("build/shots/$name.png")
+    }
+    @Test fun menu() {
+        update("menu", false, ir.ghabz.app.out.UpdateState(release), true)
+        rule.onNodeWithContentDescription("نسخهٔ تازه آماده است").assertExists()
+        rule.onNodeWithText("بروزرسانی").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("تغییر دوم").assertIsDisplayed(); rule.onNodeWithText("دانلود").assertHasClickAction()
+        rule.onNodeWithText("بستن").performClick(); rule.onNodeWithText("تغییر دوم").assertDoesNotExist()
+    }
+    @Test fun menuNight() = update("menu-night", true, ir.ghabz.app.out.UpdateState(), true)
+    @Test fun swipeOpensMenuFromRight() {
+        rule.setContent { GhabzTheme(false) { Home(state, nav, true, today) } }
+        rule.onNodeWithText("ویرایش واحدها").assertIsNotDisplayed()
+        rule.onRoot().performTouchInput { swipe(centerRight.copy(x = right - 5), centerLeft.copy(x = left + 100), 200) }
+        rule.waitForIdle(); rule.onNodeWithText("ویرایش واحدها").assertIsDisplayed()
+    }
+    @Test fun downloading() { update("downloading", false, ir.ghabz.app.out.UpdateState(release, done = 1_054_000), false); rule.onNodeWithText("نصب").assertDoesNotExist() }
+    @Test fun downloaded() { update("downloaded", true, ir.ghabz.app.out.UpdateState(release, done = 1_700_000, ready = true), false); rule.onNodeWithText("نصب").assertHasClickAction() }
+
+    @Test fun units() {
+        shot("units") { "units" }
+        rule.onNodeWithText("افزودن طبقه").performScrollTo().performClick()
         assertEquals(14, state.units.size)
         rule.onNodeWithContentDescription("افزودن واحد به طبقهٔ 6").performScrollTo().performClick()
         rule.onNodeWithContentDescription("حذف واحد ۱۱").performClick()
         rule.onNodeWithText("حذف واحد").performClick()
         assertEquals(14, state.units.size); assertNull(state.unit("u11"))
-        rule.onRoot().captureRoboImage("build/shots/home-edit.png")
     }
 
-    @Test fun homeEnd() {
-        rule.setContent { GhabzTheme(false) { Home(state, nav, false, today) } }
-        rule.onNodeWithText("پرداخت‌نشده").performScrollTo()
-        rule.onRoot().captureRoboImage("build/shots/home-end.png")
+    @Test fun themeChoice() {
+        shot("settings-night", true) { "settings" }
+        rule.onNodeWithText("شب").performClick(); assertEquals(ThemeMode.NIGHT, state.settings.theme)
+        rule.onNodeWithText("روز").performClick(); assertEquals(ThemeMode.DAY, state.settings.theme)
     }
+
+    @Test fun backup() = shot("backup") { "backup" }
 
     @Test @Config(qualifiers = "fa-w320dp-h640dp-xhdpi", fontScale = 1.3f)
     fun homeSmall() { state = Engine.addUnit(Engine.addUnit(state, 6), 6); shot("home-small") { "home" } }
