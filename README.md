@@ -16,7 +16,7 @@ JDK 21 و Android SDK 35 لازم است.
 ./gradlew assembleDebug
 ```
 
-نسخهٔ نصب با برچسب `v*` در GitHub Actions ساخته می‌شود و دو secret لازم دارد: `GHABZ_KEYSTORE_BASE64` و `GHABZ_KEYSTORE_PASSWORD`.
+هر `versionName` تازه در `main` با GitHub Actions ساخته و منتشر می‌شود و دو secret لازم دارد: `GHABZ_KEYSTORE_BASE64` و `GHABZ_KEYSTORE_PASSWORD`.
 
 شبکهٔ رقم‌خوان (`assets/digits.bin`) با `tools/digits/gen.py` و `train.py` از فونت‌های آزاد ساخته شده است. نشان‌های آب، برق، گاز و پست متعلق به شرکت‌های خودشان است.
 
