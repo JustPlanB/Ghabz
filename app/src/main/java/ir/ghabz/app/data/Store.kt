@@ -48,7 +48,7 @@ object Store {
 
     fun encode(s: AppState) = json.encodeToString(s)
 
-    fun decode(text: String): AppState = json.decodeFromString<AppState>(text).also {
+    fun decode(text: String): AppState = json.decodeFromString<AppState>(text).numbered().also {
         require(it.version <= 1) { "نسخهٔ این پشتیبان از برنامه تازه‌تر است" }
         require(it.units.map { u -> u.id }.toSet().size == it.units.size) { "فایل پشتیبان معتبر نیست" }
     }

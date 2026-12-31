@@ -75,6 +75,38 @@ class ScreenTest {
         rule.onNodeWithText("تغییر دوم").assertIsDisplayed(); rule.onNodeWithText("دانلود").assertHasClickAction()
         rule.onNodeWithText("بستن").performClick(); rule.onNodeWithText("تغییر دوم").assertDoesNotExist()
     }
+    private fun hold(name: String, dark: Boolean, unit: String) {
+        rule.setContent { GhabzTheme(dark) { androidx.compose.material3.Surface { Home(state, nav, true, today) } } }
+        rule.onNodeWithContentDescription(unit, substring = true).performTouchInput { longClick() }; rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/shots/$name.png")
+    }
+    @Test fun holdDeletes() {
+        hold("hold", false, "واحد ۸")
+        val x = rule.onNodeWithContentDescription("حذف واحد ۸").fetchSemanticsNode().boundsInRoot; val e = rule.onNodeWithContentDescription("ویرایش واحد ۸").fetchSemanticsNode().boundsInRoot
+        assertTrue("حذف چپ، ویرایش راست", x.right <= e.left + 1)
+        rule.onNodeWithContentDescription("حذف واحد ۸").performClick(); assertNotNull(state.unit("u8"))
+        rule.onNodeWithText("حذف").performClick(); assertNull(state.unit("u8"))
+        rule.onNodeWithContentDescription("ساختن دوبارهٔ واحد ۸").performClick(); assertEquals(8, state.floorCells(4)[0].unit!!.no)
+    }
+    @Test fun holdNight() { state = Engine.saveUnit(state, state.unit("u12")!!.copy(name = "احمدی")); hold("hold-night", true, "احمدی") }
+    @Test fun holdCommon() {
+        hold("hold-common", true, "مشاع")
+        rule.onNodeWithContentDescription("حذف مشاع").performClick(); rule.onNodeWithText("حذف").performClick(); assertTrue(state.commonHidden)
+        rule.onNodeWithContentDescription("مشاع", substring = true).assertDoesNotExist()
+    }
+    @Test fun renamedAndRemoved() { state = Engine.removeUnit(Engine.saveUnit(state, state.unit("u7")!!.copy(name = "خانم رضایی")), "u10"); shot("renamed") { "home" } }
+
+    // خود پنجرهٔ روباز با خانهٔ متن در Robolectric هرگز آرام نمی‌گیرد؛ محتوایش جدا تست می‌شود
+    @Test fun idBoxChecksAndSaves() {
+        var closed = false
+        rule.setContent { GhabzTheme(false) { androidx.compose.material3.Surface { IdBox(state, state.unit("u3")!!, IdKind.PHONE, nav) { closed = true } } } }
+        rule.onNodeWithText("شناسهٔ تلفن واحد ۳").assertExists(); rule.onNodeWithText("شناسه آب").assertDoesNotExist(); rule.onRoot().captureRoboImage("build/shots/id.png")
+        rule.onNode(hasSetTextAction()).performTextReplacement(state.unit("u4")!!.ids[BillType.WATER]!!); rule.onNodeWithText("ذخیره").performClick()
+        rule.onNodeWithText("این شناسه برای آب واحد ۴ ثبت شده است").assertExists(); assertFalse(closed)
+        rule.onNode(hasSetTextAction()).performTextReplacement("۰۲۱۲۲۳۳۴۴۵۵"); rule.onNodeWithText("ذخیره").performClick()
+        assertEquals("02122334455", state.unit("u3")!!.ids[BillType.PHONE]); assertTrue(closed)
+    }
+
     @Test fun menuNight() = update("menu-night", true, ir.ghabz.app.out.UpdateState(), true)
     @Test fun swipeOpensMenuFromRight() {
         rule.setContent { GhabzTheme(false) { Home(state, nav, true, today) } }
@@ -91,7 +123,7 @@ class ScreenTest {
         assertEquals(14, state.units.size)
         rule.onNodeWithContentDescription("افزودن واحد به طبقهٔ 6").performScrollTo().performClick()
         rule.onNodeWithContentDescription("حذف واحد ۱۱").performClick()
-        rule.onNodeWithText("حذف واحد").performClick()
+        rule.onNodeWithText("حذف").performClick()
         assertEquals(14, state.units.size); assertNull(state.unit("u11"))
     }
 

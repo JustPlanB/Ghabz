@@ -33,10 +33,13 @@ data class AptUnit(
     val charge: Long? = null,
     val ids: Map<BillType, String> = emptyMap(),
     val postal: String = "",
+    /** شمارهٔ ثابت واحد؛ جای واحد و شناختن آن در اسکن با همین است، نه با نامش */
+    val no: Int? = null,
 ) {
     val isCommon get() = id == COMMON_ID
-    /** شمارهٔ داخل نام: «واحد ۱۲» → ۱۲ */
-    val number get() = Regex("""\d+""").find(Fa.normalize(name))?.value?.toIntOrNull()
+    /** عدد داخل نام: «واحد ۱۲» → ۱۲ */
+    val nameNumber get() = Regex("""\d+""").find(Fa.normalize(name))?.value?.toIntOrNull()
+    val number get() = no ?: nameNumber
     fun code(k: IdKind) = if (k.bill == null) postal.ifEmpty { null } else ids[k.bill]
 }
 
@@ -108,6 +111,13 @@ data class Settings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
 )
 
+/** جای خالی واحد حذف‌شده */
+@Serializable
+data class Hole(val floor: Int, val no: Int)
+
+/** یک خانهٔ جدول؛ unit خالی یعنی واحدش حذف شده */
+data class Cell(val no: Int, val unit: AptUnit?)
+
 @Serializable
 data class AppState(
     val version: Int = 1,
@@ -120,18 +130,27 @@ data class AppState(
     val settings: Settings = Settings(),
     /** زمان آخرین مرور صندوق پیامک؛ صفر یعنی هنوز مرور نشده */
     val lastScan: Long = 0,
+    val holes: List<Hole> = emptyList(),
+    val commonHidden: Boolean = false,
 ) {
-    val allUnits get() = units + common
-    fun unit(id: String) = if (id == COMMON_ID) common else units.find { it.id == id }
-    /** واحدهای یک طبقه: زوج‌ها سمت راست راه‌پله، فردها سمت چپ */
-    fun floorSides(floor: Int): Pair<List<AptUnit>, List<AptUnit>> {
-        val u = units.filter { it.floor == floor }
-        val (even, odd) = u.partition { (it.number ?: 1) % 2 == 0 }
-        return if (even.isEmpty() || odd.isEmpty()) u.take((u.size + 1) / 2) to u.drop((u.size + 1) / 2) else even to odd
+    val allUnits get() = if (commonHidden) units else units + common
+    fun unit(id: String) = if (id == COMMON_ID) common.takeIf { !commonHidden } else units.find { it.id == id }
+    /** خانه‌های یک طبقه از راست به چپ: زوج‌ها راست، فردها چپ؛ جای خالی هم حساب می‌شود */
+    fun floorCells(floor: Int): List<Cell> {
+        val c = (units.filter { it.floor == floor }.map { Cell(it.number ?: Int.MAX_VALUE, it) } + holes.filter { it.floor == floor }.map { Cell(it.no, null) }).sortedBy { it.no }
+        return c.filter { it.no % 2 == 0 } + c.filter { it.no % 2 != 0 }
+    }
+
+    /** دادهٔ نسخه‌های قبل شمارهٔ ثابت نداشت: شمارهٔ اصلی از شناسهٔ واحد، وگرنه از نامش */
+    fun numbered(): AppState {
+        if (units.all { it.no != null }) return this
+        val used = units.mapNotNull { it.no }.toMutableSet()
+        val first = units.associate { u -> u.id to (u.no ?: Regex("""u(\d+)""").matchEntire(u.id)?.groupValues?.get(1)?.toInt()?.takeIf(used::add)) }
+        return copy(units = units.map { u -> u.copy(no = first[u.id] ?: u.nameNumber?.takeIf(used::add) ?: generateSequence(1) { it + 1 }.first(used::add)) })
     }
     val floors get() = units.map { it.floor }.distinct().sortedDescending()
 
     companion object {
-        fun defaultUnits() = (1..12).map { AptUnit("u$it", (it + 1) / 2, "واحد " + Fa.digits("$it")) }
+        fun defaultUnits() = (1..12).map { AptUnit("u$it", (it + 1) / 2, "واحد " + Fa.digits("$it"), no = it) }
     }
 }

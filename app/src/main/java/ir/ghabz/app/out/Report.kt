@@ -98,7 +98,7 @@ object Report {
             val w = listOf(2.2f, 1.7f, 1.7f, 1.7f, 1.7f, 2.2f)
             val head = listOf("واحد") + BillType.entries.map { it.fa } + "جمع بدهی"
             row(head, w, true)
-            for (u in s.units.sortedWith(compareBy { it.floor }) + s.common) {
+            for (u in s.allUnits.sortedBy { if (it.isCommon) Int.MAX_VALUE else it.number ?: 999 }) {
                 if (y + 24 > H - M) { newPage(); row(head, w, true) }
                 row(listOf(u.name) + BillType.entries.map { ty ->
                     Engine.current(s, u.id, ty)?.let { b -> if (Engine.status(s, b, today) == Status.PAID) "پرداخت‌شده" else Fa.num(if (t) b.amount / 10 else b.amount) } ?: "-"
@@ -106,7 +106,7 @@ object Report {
             }
             y += 6
             line("مبلغ‌ها به ${if (t) "تومان" else "ریال"}. جمع بدهی هر واحد، سهم مشاع و شارژ را هم در بر دارد.")
-            for (u in s.units.sortedBy { it.floor } + s.common) if (Engine.debt(s, u.id) > 0) { y += 14; unit(s, u, today, false) }
+            for (u in s.allUnits.sortedBy { if (it.isCommon) Int.MAX_VALUE else it.number ?: 999 }) if (Engine.debt(s, u.id) > 0) { y += 14; unit(s, u, today, false) }
         }
 
         fun unit(s: AppState, u: AptUnit, today: LocalDate, history: Boolean) {

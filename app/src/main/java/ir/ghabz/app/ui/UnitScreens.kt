@@ -2,7 +2,6 @@ package ir.ghabz.app.ui
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,6 +13,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
@@ -36,6 +38,7 @@ fun UnitScreen(s: AppState, u: AptUnit, nav: Nav, today: LocalDate) {
     val c = LocalContext.current
     val toman = s.settings.toman
     val debt = Engine.debt(s, u.id)
+    var idOf by remember { mutableStateOf<IdKind?>(null) }
     Page(u.name, nav, actions = {
         IconButton({ nav.go("edit:${u.id}") }) { Icon(Icons.Rounded.Edit, "ویرایش واحد و شناسه‌ها") }
     }) {
@@ -51,21 +54,20 @@ fun UnitScreen(s: AppState, u: AptUnit, nav: Nav, today: LocalDate) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!u.isCommon) OutlinedButton({
                 val text = Engine.shareText(s, u.id, today)
-                val phone = u.phone.filter { it.isDigit() || it == '+' }
-                val i = if (phone.isNotEmpty()) Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Fa.normalize(phone)}")).putExtra("sms_body", text)
-                else Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "ارسال به ساکن")
+                // پنجرهٔ اشتراک‌گذاری خود اندروید؛ برنامه و گیرنده را کاربر انتخاب می‌کند
+                val i = Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "اشتراک‌گذاری")
                 runCatching { c.startActivity(i) }.onFailure { nav.message("برنامه‌ای برای ارسال پیدا نشد") }
-            }) { Icon(Icons.Rounded.Sms, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("ارسال به ساکن") }
+            }) { Icon(Icons.Rounded.Share, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("اشتراک‌گذاری") }
             OutlinedButton({ runCatching { Report.share(c, Report.write(c, s, u.id, today)) }.onFailure { nav.message("ساخت PDF انجام نشد") } }) {
                 Icon(Icons.Rounded.PictureAsPdf, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("PDF")
             }
         }
-        BillType.entries.forEach { SlotCard(s, u, it, nav, today) }
-        Panel(onClick = if (u.postal.isEmpty()) ({ nav.go("edit:${u.id}") }) else null) {
+        BillType.entries.forEach { SlotCard(s, u, it, nav, today) { idOf = IdKind.of(it) } }
+        Panel {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 KindTile(IdKind.POSTAL)
-                if (u.postal.isEmpty()) { Text("کد پستی", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium); Hint("ثبت نشده") }
-                else CopyRow("کد پستی", u.postal, nav)
+                if (u.postal.isEmpty()) { Text("کد پستی", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium); TextButton({ idOf = IdKind.POSTAL }) { Text("ثبت") } }
+                else CopyRow("کد پستی", u.postal, nav, Modifier.weight(1f))
             }
         }
 
@@ -81,6 +83,52 @@ fun UnitScreen(s: AppState, u: AptUnit, nav: Nav, today: LocalDate) {
             }
         }
     }
+    idOf?.let { IdDialog(s, u, it, nav) { idOf = null } }
+}
+
+/** ثبت یا تغییر یک شناسه، بدون رفتن به ویرایش کل واحد */
+@Composable
+fun IdDialog(s: AppState, u: AptUnit, kind: IdKind, nav: Nav, close: () -> Unit) = Dialog(close) { IdBox(s, u, kind, nav, close) }
+
+@Composable
+fun IdBox(s: AppState, u: AptUnit, kind: IdKind, nav: Nav, close: () -> Unit) {
+    val old = u.code(kind) ?: ""
+    var text by rememberSaveable { mutableStateOf(old) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val focus = remember { FocusRequester() }
+    fun save() {
+        val v = SmsParser.cleanId(text)
+        val n = if (kind.bill == null) u.copy(postal = v) else u.copy(ids = if (v.isEmpty()) u.ids - kind.bill else u.ids + (kind.bill to v))
+        error = when {
+            v.isEmpty() && old.isEmpty() -> "عدد را وارد کنید"
+            v.isNotEmpty() && kind.bill == null && (v.length != 10 || !v.all(Char::isDigit)) -> "کد پستی ده رقم است"
+            v.isNotEmpty() && kind.bill != null && v.length < 5 -> "شناسه خیلی کوتاه است"
+            else -> Engine.conflict(s, n)?.let { "این شناسه برای ${it.second} ثبت شده است" }
+        }
+        if (error != null) return
+        nav.update { Engine.saveUnit(it, n) }
+        if (kind.bill != null && v.isNotEmpty()) nav.rescan(false)
+        nav.message(if (v.isEmpty()) "${kind.fa} پاک شد" else "${kind.fa} ثبت شد")
+        close()
+    }
+        Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant)) {
+            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    KindTile(kind, 42.dp)
+                    Text((if (kind.bill == null) "کد پستی " else "شناسهٔ ${kind.fa} ") + u.name, style = MaterialTheme.typography.titleMedium)
+                }
+                Field(text, { text = it; error = null }, if (kind.bill == null) "کد پستی" else "شناسه", Modifier.focusRequester(focus), number = true, error = error, help = when (kind) {
+                    IdKind.PHONE -> "شمارهٔ تلفن با کد شهر هم پذیرفته می‌شود"
+                    IdKind.POSTAL -> "ده رقم"
+                    else -> "شماره‌ای که همیشه در پیامک این قبض می‌آید"
+                })
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(::save, Modifier.weight(1f)) { Text("ذخیره") }
+                    OutlinedButton(close, Modifier.weight(1f)) { Text("بستن") }
+                }
+            }
+        }
+    LaunchedEffect(Unit) { focus.requestFocus() }
 }
 
 @Composable
@@ -90,7 +138,7 @@ private fun DueRow(title: String, amount: Long, toman: Boolean, onPaid: () -> Un
 }
 
 @Composable
-private fun SlotCard(s: AppState, u: AptUnit, type: BillType, nav: Nav, today: LocalDate) {
+private fun SlotCard(s: AppState, u: AptUnit, type: BillType, nav: Nav, today: LocalDate, setId: () -> Unit) {
     val b = Engine.current(s, u.id, type)
     val c = LocalContext.current
     Panel(onClick = { nav.go("slot:${u.id}:$type") }) {
@@ -102,7 +150,7 @@ private fun SlotCard(s: AppState, u: AptUnit, type: BillType, nav: Nav, today: L
                 if (b != null && st != null) Text(st.fa + (b.due?.let { "، مهلت ${Fa.date(it)}" } ?: ""), style = MaterialTheme.typography.bodySmall, color = statusColor(st))
                 else Hint(u.ids[type]?.let { "منتظر پیامک قبض با شناسهٔ $it" } ?: "شناسه ثبت نشده")
             }
-            if (b == null && type !in u.ids) TextButton({ nav.go("edit:${u.id}") }) { Text("ثبت شناسه") }
+            if (b == null && type !in u.ids) TextButton(setId) { Text("ثبت شناسه") }
         }
         if (b != null && st != Status.PAID) {
             AnomalyLine(s, b)
@@ -122,15 +170,25 @@ private fun AnomalyLine(s: AppState, b: Bill) = Engine.anomaly(s, b)?.let {
 @Composable
 fun SlotScreen(s: AppState, u: AptUnit, type: BillType, nav: Nav, today: LocalDate) {
     val bills = Engine.slot(s, u.id, type)
+    var editId by remember { mutableStateOf(false) }
+    if (editId) IdDialog(s, u, IdKind.of(type), nav) { editId = false }
     Page("${type.fa} ${u.name}", nav, actions = {
         IconButton({ nav.go("form:${u.id}:$type:") }) { Icon(Icons.Rounded.Add, "ثبت دستی قبض") }
     }) {
+        u.ids[type]?.let { id ->
+            Panel {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Hint("شناسهٔ ${type.fa}"); Text(id, style = MaterialTheme.typography.titleMedium) }
+                    TextButton({ editId = true }) { Text("تغییر شناسه") }
+                }
+            }
+        }
         if (bills.isEmpty()) {
             Panel {
                 Text("هنوز قبضی ثبت نشده است.")
                 Hint(u.ids[type]?.let { "پیامکی که شناسهٔ $it را داشته باشد خودکار اینجا می‌آید." } ?: "شناسهٔ این قبض را ثبت کنید تا پیامک‌هایش خودکار اینجا بیاید.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (type !in u.ids) Button({ nav.go("edit:${u.id}") }) { Text("ثبت شناسه") }
+                    if (type !in u.ids) Button({ editId = true }) { Text("ثبت شناسه") }
                     OutlinedButton({ nav.go("form:${u.id}:$type:") }) { Text("ثبت دستی قبض") }
                 }
             }
@@ -235,7 +293,6 @@ private fun Modifier.toggleableRow(checked: Boolean, f: () -> Unit) =
 fun UnitEditScreen(s: AppState, u: AptUnit, nav: Nav, smsGranted: Boolean) {
     var name by rememberSaveable { mutableStateOf(u.name) }
     var resident by rememberSaveable { mutableStateOf(u.resident) }
-    var phone by rememberSaveable { mutableStateOf(u.phone) }
     var occupants by rememberSaveable { mutableStateOf(Fa.digits("${u.occupants}")) }
     var charge by rememberSaveable { mutableStateOf(u.charge) }
     var postal by rememberSaveable { mutableStateOf(u.postal) }
@@ -246,7 +303,7 @@ fun UnitEditScreen(s: AppState, u: AptUnit, nav: Nav, smsGranted: Boolean) {
     fun save() {
         val map = BillType.entries.associateWith { ids[it.ordinal].value.trim() }.filterValues { it.isNotEmpty() }
         val n = u.copy(
-            name = name.trim().ifEmpty { u.name }, resident = resident.trim(), phone = phone.trim(),
+            name = name.trim().ifEmpty { u.name }, resident = resident.trim(),
             occupants = Fa.normalize(occupants).toIntOrNull()?.coerceIn(0, 50) ?: u.occupants, charge = charge, ids = map, postal = postal,
         )
         error = map.entries.find { SmsParser.cleanId(it.value).length < 5 }?.let { it.key to "شناسه خیلی کوتاه است" }
@@ -274,7 +331,6 @@ fun UnitEditScreen(s: AppState, u: AptUnit, nav: Nav, smsGranted: Boolean) {
             Section("مشخصات")
             Field(name, { name = it }, "نام واحد")
             Field(resident, { resident = it }, "نام ساکن (اختیاری)")
-            Field(phone, { phone = it }, "موبایل ساکن (اختیاری)", number = true, help = "برای ارسال قبض با پیامک")
             Field(occupants, { occupants = it }, "تعداد نفرات", number = true, help = "برای تقسیم قبض مشاع بر اساس نفرات؛ واحد خالی صفر")
             MoneyField(charge, { charge = it }, "شارژ اختصاصی (اختیاری)", s.settings.toman, help = "خالی یعنی همان شارژ عمومی ساختمان")
         }

@@ -232,13 +232,21 @@ object Engine {
                 postal = f[IdKind.POSTAL]?.let(SmsParser::cleanId) ?: u.postal,
             )
         }
-        return rematch(s.copy(units = s.units.map(::merge), common = merge(s.common)))
+        return rematch(s.copy(units = s.units.map(::merge), common = if (s.commonHidden) s.common else merge(s.common)))
     }
 
     fun addUnit(s: AppState, floor: Int): AppState {
-        val n = (s.units.mapNotNull { it.number }.maxOrNull() ?: 0) + 1
-        return resplit(s.copy(units = s.units + AptUnit(id(), floor, "واحد " + Fa.digits("$n"))))
+        // جای خالی همان طبقه اول پر می‌شود
+        s.holes.filter { it.floor == floor }.minByOrNull { it.no }?.let { return fillHole(s, it) }
+        val n = ((s.units.mapNotNull { it.number } + s.holes.map { it.no }).maxOrNull() ?: 0) + 1
+        return resplit(s.copy(units = s.units + newUnit(floor, n)))
     }
+
+    private fun newUnit(floor: Int, n: Int) = AptUnit(id(), floor, "واحد " + Fa.digits("$n"), no = n)
+
+    /** ساختن دوبارهٔ واحد حذف‌شده با همان شماره و در همان جا */
+    fun fillHole(s: AppState, h: Hole): AppState =
+        if (h !in s.holes) s else resplit(s.copy(units = s.units + newUnit(h.floor, h.no), holes = s.holes - h))
 
     fun addFloor(s: AppState): AppState {
         val f = (s.units.maxOfOrNull { it.floor } ?: 0) + 1
@@ -250,15 +258,29 @@ object Engine {
         val u = s.units.find { it.id == unitId } ?: return s
         val left = s.units - u
         val emptied = left.none { it.floor == u.floor }
-        val hashes = s.bills.filter { it.unitId == unitId }.mapNotNull { it.sms?.let(::hash) }.toSet()
-        return resplit(s.copy(
-            units = if (emptied) left.map { if (it.floor > u.floor) it.copy(floor = it.floor - 1) else it } else left,
-            bills = s.bills.filter { it.unitId != unitId },
+        // هر طبقه دست‌کم دو خانه دارد؛ بیشتر از آن جمع می‌شود
+        val keep = !emptied && s.floorCells(u.floor).size <= 2 && u.number != null
+        fun down(f: Int) = if (emptied && f > u.floor) f - 1 else f
+        return resplit(purge(s, unitId).copy(
+            units = left.map { it.copy(floor = down(it.floor)) },
+            holes = s.holes.filter { !(emptied && it.floor == u.floor) }.map { it.copy(floor = down(it.floor)) } + if (keep) listOf(Hole(u.floor, u.number!!)) else emptyList(),
             charges = s.charges.map { c -> if (unitId in c.paid) c else c.copy(shares = c.shares - unitId) },
-            inbox = s.inbox.map { if (it.unitId == unitId) it.copy(unitId = null, reason = InboxItem.Reason.UNKNOWN_ID) else it },
-            seen = s.seen.filter { it.hash !in hashes },
         ))
     }
+
+    /** پاک کردن قبض‌های واحد؛ پیامک‌هایشان اگر شناسه دوباره ثبت شود برمی‌گردند */
+    private fun purge(s: AppState, unitId: String): AppState {
+        val hashes = s.bills.filter { it.unitId == unitId }.mapNotNull { it.sms?.let(::hash) }.toSet()
+        return s.copy(
+            bills = s.bills.filter { it.unitId != unitId },
+            inbox = s.inbox.map { if (it.unitId == unitId) it.copy(unitId = null, reason = InboxItem.Reason.UNKNOWN_ID) else it },
+            seen = s.seen.filter { it.hash !in hashes },
+        )
+    }
+
+    /** مشاع با شناسه‌ها، قبض‌ها و سهم‌های پرداخت‌نشده‌اش می‌رود */
+    fun removeCommon(s: AppState) = purge(s, COMMON_ID).copy(common = AptUnit(COMMON_ID, 0, "مشاع"), commonHidden = true)
+    fun restoreCommon(s: AppState) = s.copy(commonHidden = false)
 
     /** شارژ ماه جاری اگر روشن باشد و هنوز صادر نشده باشد */
     fun issueCharge(s: AppState, today: LocalDate): AppState {

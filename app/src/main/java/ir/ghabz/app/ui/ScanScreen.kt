@@ -63,7 +63,7 @@ object Scans {
     /** دسته‌ها به واحدی با همان شماره وصل می‌شوند؛ اگر صفحه از یک واحد باز شده باشد تنها دسته مال همان است */
     fun drafts(s: AppState, r: ScanResult, only: AptUnit?): List<DraftBlock> = r.blocks.map { b ->
         val id = if (only != null) only.id.takeIf { r.blocks.size == 1 || (if (only.isCommon) b.common else b.number == only.number) }
-        else if (b.common) COMMON_ID else b.number?.let { n -> s.units.singleOrNull { it.number == n }?.id }
+        else if (b.common) COMMON_ID.takeIf { !s.commonHidden } else b.number?.let { n -> s.units.singleOrNull { it.number == n }?.id }
         DraftBlock(id, b.rows.map { DraftRow(it.kind, it.digits, it.sure, crop(r.image, it.box)) })
     }
 }
@@ -151,7 +151,7 @@ private fun BlockCard(s: AppState, b: DraftBlock) = Panel {
             Icon(Icons.Rounded.ArrowDropDown, "عوض کردن واحد")
         }
         DropdownMenu(open, { open = false }) {
-            (s.units.sortedBy { it.number ?: 999 } + s.common).forEach { x -> DropdownMenuItem({ Text(x.name) }, { b.unitId = x.id; open = false }) }
+            s.allUnits.sortedBy { if (it.isCommon) Int.MAX_VALUE else it.number ?: 999 }.forEach { x -> DropdownMenuItem({ Text(x.name) }, { b.unitId = x.id; open = false }) }
             DropdownMenuItem({ Text("ثبت نشود") }, { b.unitId = null; open = false })
         }
     }

@@ -206,11 +206,45 @@ class CoreTest {
         assertEquals(2, Engine.issueCharge(s, today.plusDays(25)).charges.size)
     }
 
-    @Test fun evenUnitsOnTheRight() {
-        val s = AppState()
-        assertEquals(listOf("واحد ۱۲") to listOf("واحد ۱۱"), s.floorSides(6).let { (r, l) -> r.map { it.name } to l.map { it.name } })
-        assertEquals(1 to 2, Engine.addUnit(s, 1).floorSides(1).let { it.second.size to it.first.size }.let { (l, r) -> minOf(l, r) to maxOf(l, r) })
-        val oneLeft = Engine.removeUnit(s, "u12"); assertEquals(1, oneLeft.floorSides(6).let { it.first.size + it.second.size })
+    private fun AppState.row(f: Int) = floorCells(f).map { it.no to it.unit?.name }
+
+    @Test fun placeDoesNotDependOnName() {
+        var s = AppState()
+        assertEquals(listOf(12 to "واحد ۱۲", 11 to "واحد ۱۱"), s.row(6))
+        s = Engine.saveUnit(s, s.unit("u12")!!.copy(name = "احمدی")); s = Engine.saveUnit(s, s.unit("u11")!!.copy(name = "پلاک ۴"))
+        assertEquals(listOf(12 to "احمدی", 11 to "پلاک ۴"), s.row(6))
+        // شمارهٔ واحد تازه از نام‌ها گمراه نمی‌شود
+        assertEquals(listOf(14, 13), Engine.addFloor(s).floorCells(7).map { it.no })
+    }
+
+    @Test fun oldDataGetsNumbersEvenIfRenamed() {
+        val old = AppState().let { s -> s.copy(units = s.units.map { it.copy(no = null, name = if (it.id == "u12") "احمدی" else it.name) } + AptUnit("x-y", 7, "واحد ۱۴") + AptUnit("z", 7, "رضایی")) }
+        val s = ir.ghabz.app.data.Store.decode(ir.ghabz.app.data.Store.encode(old))
+        assertEquals(12, s.unit("u12")!!.no); assertEquals(14, s.unit("x-y")!!.no); assertEquals(13, s.unit("z")!!.no)
+        assertEquals(s.units.size, s.units.map { it.no }.toSet().size)
+    }
+
+    @Test fun removedUnitLeavesItsPlace() {
+        var s = Engine.removeUnit(AppState(), "u12")
+        assertEquals(listOf(12 to null, 11 to "واحد ۱۱"), s.row(6))
+        val back = Engine.fillHole(s, Hole(6, 12)); assertEquals(listOf(12 to "واحد ۱۲", 11 to "واحد ۱۱"), back.row(6)); assertTrue(back.holes.isEmpty())
+        assertEquals(back.row(6), Engine.addUnit(s, 6).row(6))
+        // طبقهٔ کاملاً خالی جمع می‌شود و جای خالی طبقه‌های بالا پایین می‌آید
+        s = Engine.removeUnit(Engine.removeUnit(s, "u1"), "u2")
+        assertEquals((5 downTo 1).toList(), s.floors); assertEquals(listOf(Hole(5, 12)), s.holes)
+        // خانهٔ سوم طبقه جای خالی نمی‌گذارد
+        val three = Engine.addUnit(AppState(), 6); assertEquals(3, three.floorCells(6).size)
+        assertTrue(Engine.removeUnit(three, three.units.last().id).holes.isEmpty())
+    }
+
+    @Test fun commonCanBeRemovedAndRestored() {
+        var s = Engine.processSms(base(Triple(COMMON_ID, BillType.POWER, POWER)), powerSms(), null, now).first
+        assertTrue(Engine.debt(s, "u1") > 0)
+        s = Engine.removeCommon(s)
+        assertNull(s.unit(COMMON_ID)); assertTrue(s.bills.isEmpty()); assertEquals(0L, Engine.debt(s, "u1")); assertEquals(12, s.allUnits.size)
+        s = Engine.restoreCommon(s); assertTrue(s.common.ids.isEmpty())
+        s = Engine.saveUnit(s, s.common.copy(ids = mapOf(BillType.POWER to POWER)))
+        assertEquals(1, Engine.processSms(s, powerSms(), null, now).first.bills.size)
     }
 
     @Test fun scanFillsIdsAndClaimsPendingSms() {

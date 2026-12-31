@@ -3,6 +3,7 @@ package ir.ghabz.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -12,9 +13,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.graphics.vector.*
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
@@ -31,6 +38,8 @@ import java.time.LocalDate
 
 const val MAX_PER_FLOOR = 4
 private val LINE = 3.dp
+private val PAD = 8.dp
+private val GAP = 5.dp
 private val boxShape = RoundedCornerShape(18.dp)
 private val dueColor = Color(0xFFEE9A4D)
 private val lateColor = Color(0xFFDC635C)
@@ -42,6 +51,12 @@ fun Home(s: AppState, nav: Nav, smsGranted: Boolean, today: LocalDate, up: Updat
     val scope = rememberCoroutineScope()
     var showUpdate by remember { mutableStateOf(updateOpen) }
     fun close() { scope.launch { drawer.close() } }
+    val line = gridColor()
+    val haptic = LocalHapticFeedback.current
+    var held by remember { mutableStateOf<Held?>(null) }
+    var removing by remember { mutableStateOf<AptUnit?>(null) }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    fun hold(u: AptUnit, at: Rect, tile: Dp, perRow: Int) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); held = Held(u, at, tile, perRow) }
     BackHandler(drawer.isOpen) { close() }
 
     // صفحه راست‌چین است، پس منو از راست باز می‌شود؛ با دکمه یا کشیدن به چپ
@@ -53,7 +68,8 @@ fun Home(s: AppState, nav: Nav, smsGranted: Boolean, today: LocalDate, up: Updat
             }, { close(); if (up.release != null) showUpdate = true else nav.checkUpdate { showUpdate = true } })
         },
     ) {
-        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).systemBarsPadding().padding(horizontal = 14.dp)) {
+        Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).systemBarsPadding().padding(horizontal = 10.dp)) {
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 val dot = s.inbox.isNotEmpty() || up.release != null
                 IconButton({ scope.launch { drawer.open() } }) {
@@ -73,20 +89,30 @@ fun Home(s: AppState, nav: Nav, smsGranted: Boolean, today: LocalDate, up: Updat
                 Hint("از فهرست شناسه‌ها عکس بگیرید تا هر عدد سر جای خودش برود.")
                 Button({ nav.go("scan:") }) { Text("اسکن شناسه‌ها") }
             }
-            val line = gridColor()
-            Column(Modifier.fillMaxWidth().clip(boxShape).background(MaterialTheme.colorScheme.surfaceContainerLow).border(LINE, line, boxShape).padding(LINE)) {
-                s.floors.forEachIndexed { i, f ->
-                    if (i > 0) Box(Modifier.fillMaxWidth().height(LINE).background(line))
-                    Floor(s, f, today, line) { nav.go("unit:$it") }
+            BoxWithConstraints {
+                // اندازهٔ نشان از خانهٔ نیم‌عرض گرفته می‌شود و همه‌جا، مشاع هم، همان است
+                val tile = (((maxWidth - LINE * 3) / 2 - PAD * 2 - GAP * 4) / 5).coerceIn(20.dp, 40.dp)
+                Column {
+                    Column(Modifier.fillMaxWidth().clip(boxShape).background(MaterialTheme.colorScheme.surfaceContainerLow).border(LINE, line, boxShape).padding(LINE)) {
+                        s.floors.forEachIndexed { i, f ->
+                            if (i > 0) Box(Modifier.fillMaxWidth().height(LINE).background(line))
+                            Floor(s, f, today, line, tile, this@BoxWithConstraints.maxWidth - LINE * 2, { nav.go("unit:$it") }, ::hold, { nav.update { st -> Engine.fillHole(st, it) } }, { nav.update { st -> Engine.addUnit(st, f) } })
+                        }
+                    }
+                    if (!s.commonHidden) {
+                        Spacer(Modifier.height(12.dp))
+                        Box(Modifier.fillMaxWidth().clip(boxShape).background(MaterialTheme.colorScheme.surfaceContainerLow).border(LINE, line, boxShape).padding(LINE)) {
+                            Cell(s, s.common, tile, 5, today, Modifier.fillMaxWidth(), { nav.go("unit:$COMMON_ID") }) { hold(s.common, it, tile, 5) }
+                        }
+                    }
                 }
-            }
-            Spacer(Modifier.height(12.dp))
-            Box(Modifier.fillMaxWidth().clip(boxShape).background(MaterialTheme.colorScheme.surfaceContainerLow).border(LINE, line, boxShape).padding(LINE)) {
-                Cell(s, s.common, 1, today, Modifier.fillMaxWidth()) { nav.go("unit:$COMMON_ID") }
             }
             Legend()
         }
+        held?.let { h -> HoldLayer(s, h, origin, today, { held = null }, { held = null; nav.go("edit:${h.unit.id}") }) { held = null; removing = h.unit } }
+        }
     }
+    removing?.let { ConfirmRemove(it, nav) { removing = null } }
     if (showUpdate && up.release != null) UpdateBox(up, nav) { showUpdate = false }
 }
 
@@ -104,7 +130,7 @@ private fun Menu(s: AppState, up: UpdateState, go: (String) -> Unit, pdf: () -> 
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Column(Modifier.padding(20.dp)) {
             Text(s.settings.buildingName, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Hint("${Fa.digits("${s.units.size}")} واحد و مشاع")
+            Hint("${Fa.digits("${s.units.size}")} واحد" + if (s.commonHidden) "" else " و مشاع")
         }
         HorizontalDivider(Modifier.padding(bottom = 8.dp))
         Item(Icons.Outlined.DocumentScanner, "اسکن شناسه‌ها", { go("scan:") })
@@ -137,54 +163,133 @@ private fun Item(icon: ImageVector, title: String, onClick: () -> Unit, extra: @
 }
 
 @Composable
-private fun Floor(s: AppState, floor: Int, today: LocalDate, line: Color, open: (String) -> Unit) {
-    val (right, left) = s.floorSides(floor)
-    val units = right + left
+private fun Floor(
+    s: AppState, floor: Int, today: LocalDate, line: Color, tile: Dp, width: Dp, open: (String) -> Unit, hold: (AptUnit, Rect, Dp, Int) -> Unit, fill: (Hole) -> Unit, add: () -> Unit,
+) {
+    val cells = s.floorCells(floor)
+    val n = cells.size.coerceAtLeast(2)
+    val perRow = (((width - LINE * (n - 1)) / n - PAD * 2 + GAP + .5.dp) / (tile + GAP)).toInt().coerceIn(1, 5)
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-        units.forEachIndexed { i, u ->
+        repeat(n) { i ->
             if (i > 0) Box(Modifier.width(LINE).fillMaxHeight().background(line))
-            Cell(s, u, units.size, today, Modifier.weight(1f).fillMaxHeight()) { open(u.id) }
+            val c = cells.getOrNull(i); val u = c?.unit
+            val m = Modifier.weight(1f).fillMaxHeight()
+            if (u != null) Cell(s, u, tile, perRow, today, m, { open(u.id) }) { hold(u, it, tile, perRow) }
+            else Box(m.clickable { if (c != null) fill(Hole(floor, c.no)) else add() }, Alignment.Center) {
+                Icon(Icons.Outlined.Add, if (c != null) "ساختن دوبارهٔ واحد ${Fa.digits("${c.no}")}" else "افزودن واحد به طبقهٔ $floor", Modifier.size(30.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .5f))
+            }
         }
-        if (units.size == 1) { Box(Modifier.width(LINE).fillMaxHeight().background(line)); Spacer(Modifier.weight(1f)) }
     }
 }
 
 private fun paneStatus(s: AppState, u: AptUnit, t: BillType, today: LocalDate): Status? =
     Engine.current(s, u.id, t)?.let { Engine.status(s, it, today) }
 
-/** یک واحد: نام و پنج نشان؛ مبلغ فقط در صفحهٔ خود واحد نوشته می‌شود */
+/** یک واحد: لمس صفحه‌اش را باز می‌کند، نگه داشتن حذف و ویرایش می‌آورد */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Cell(s: AppState, u: AptUnit, perFloor: Int, today: LocalDate, modifier: Modifier, open: () -> Unit) {
-    val tight = perFloor > 2
+private fun Cell(s: AppState, u: AptUnit, tile: Dp, perRow: Int, today: LocalDate, modifier: Modifier, open: () -> Unit, hold: (Rect) -> Unit) {
     val label = u.name + BillType.entries.joinToString("") { t -> paneStatus(s, u, t, today)?.takeIf { it != Status.PAID }?.let { "، ${t.fa} ${it.fa}" } ?: "" }
-    Column(
-        modifier.clickable(onClick = open).clearAndSetSemantics { contentDescription = label; role = Role.Button }
-            .padding(horizontal = if (tight) 5.dp else 11.dp).padding(top = 9.dp, bottom = 13.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp),
-    ) {
-        Text(u.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = if (tight) 2 else 1, overflow = TextOverflow.Ellipsis)
-        IdKind.entries.chunked(if (tight) 2 else 5).forEach { r ->
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                r.forEach { Pane(it, u, it.bill?.let { t -> paneStatus(s, u, t, today) }, Modifier.weight(1f), if (tight) 28.dp else 35.dp) }
-                if (tight && r.size == 1) Spacer(Modifier.weight(1f))
+    var at by remember { mutableStateOf(Rect.Zero) }
+    CellBody(s, u, tile, perRow, today, modifier.onGloballyPositioned { at = Rect(it.positionInRoot(), it.size.toSize()) }
+        .combinedClickable(onLongClickLabel = "حذف و ویرایش", onLongClick = { hold(at) }, onClick = open).clearAndSetSemantics { contentDescription = label; role = Role.Button })
+}
+
+/** نام و پنج نشان وسط‌چین؛ مبلغ فقط در صفحهٔ خود واحد نوشته می‌شود */
+@Composable
+private fun CellBody(s: AppState, u: AptUnit, tile: Dp, perRow: Int, today: LocalDate, modifier: Modifier) = Column(
+    modifier.padding(horizontal = PAD).padding(top = 9.dp, bottom = 13.dp), verticalArrangement = Arrangement.spacedBy(9.dp),
+) {
+    val number: @Composable () -> Unit = {
+        if (u.no != null && u.nameNumber != u.no) Text(Fa.digits("${u.no}"), Modifier.background(MaterialTheme.colorScheme.background, RoundedCornerShape(6.dp)).padding(horizontal = 7.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(u.name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = if (perRow < 5) 2 else 1, overflow = TextOverflow.Ellipsis)
+        if (perRow == 5) number()
+    }
+    if (perRow < 5) number()
+    IdKind.entries.chunked(perRow).forEach { r ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(GAP, Alignment.CenterHorizontally)) {
+            r.forEach { Pane(it, u, it.bill?.let { t -> paneStatus(s, u, t, today) }, tile) }
+        }
+    }
+}
+
+private class Held(val unit: AptUnit, val at: Rect, val tile: Dp, val perRow: Int)
+
+/** بقیهٔ صفحه تاریک، خودِ واحد سیاه‌وسفید و محو، و روی آن دو نیمه: چپ حذف، راست ویرایش */
+@Composable
+private fun HoldLayer(s: AppState, h: Held, origin: Offset, today: LocalDate, close: () -> Unit, edit: () -> Unit, remove: () -> Unit) {
+    val dark = LocalDark.current
+    val d = LocalDensity.current
+    BackHandler(onBack = close)
+    val quiet = remember { MutableInteractionSource() }
+    Box(Modifier.fillMaxSize().background(Color(0xFF0A0E1A).copy(alpha = .55f)).clickable(quiet, null, onClickLabel = "بستن", onClick = close))
+    val cells = s.floorCells(h.unit.floor)
+    val i = cells.indexOfFirst { it.unit?.id == h.unit.id }
+    // گوشه‌های بیرونی با انحنای جدول یکی باشد
+    val r = 15.dp
+    fun corner(on: Boolean) = if (h.unit.isCommon || on) r else 0.dp
+    val top = h.unit.floor == s.floors.firstOrNull(); val bottom = h.unit.floor == s.floors.lastOrNull(); val first = i == 0; val last = i == cells.lastIndex
+    val shape = AbsoluteRoundedCornerShape(topRight = corner(top && first), topLeft = corner(top && last), bottomRight = corner(bottom && first), bottomLeft = corner(bottom && last))
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        // ظرف چپ‌چین لازم است؛ مختصات اندازه‌گیری‌شده از لبهٔ چپ است
+        Box(Modifier.fillMaxSize()) { with(d) {
+            Box(Modifier.offset((h.at.left - origin.x).toDp(), (h.at.top - origin.y).toDp()).size(h.at.width.toDp(), h.at.height.toDp()).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    CellBody(s, h.unit, h.tile, h.perRow, today, Modifier.fillMaxSize().grey(if (dark) .26f else .34f).blur(5.dp).clearAndSetSemantics { })
+                }
+                Row(Modifier.fillMaxSize()) {
+                    Half("حذف ${h.unit.name}", X, if (dark) Color(0x5CEC4840) else Color(0x52F06058), if (dark) Color(0xFFFF8F86) else Color(0xFFD3190F), Modifier.weight(1f), remove)
+                    Half("ویرایش ${h.unit.name}", PEN, if (dark) Color(0x5C3CA0E6) else Color(0x5C52B2EF), if (dark) Color(0xFF9ADAFF) else Color(0xFF0668AD), Modifier.weight(1f), edit)
+                }
+            }
+        } }
+    }
+}
+
+private const val X = "M6 6L18 18M18 6L6 18"
+private const val PEN = "M4 20L8 20L19 9L15 5L4 16ZM13 7L17 11"
+
+@Composable
+private fun Half(label: String, path: String, back: Color, ink: Color, modifier: Modifier, onClick: () -> Unit) {
+    val halo = if (LocalDark.current) Color(0x8C0A0E1A) else Color(0xB3FFFFFF)
+    val p = remember(path) { PathParser().parsePathString(path).toPath() }
+    Box(modifier.fillMaxHeight().background(back).clickable(onClickLabel = label, role = Role.Button, onClick = onClick).semantics { contentDescription = label }, Alignment.Center) {
+        Canvas(Modifier.size(50.dp)) {
+            scale(size.width / 24f, Offset.Zero) {
+                for ((w, c) in listOf(6.6f to halo, 3.7f to ink)) drawPath(p, c, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }
     }
 }
 
+private fun Modifier.grey(alpha: Float) = drawWithCache {
+    val paint = Paint().apply { colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }); this.alpha = alpha }
+    onDrawWithContent { drawIntoCanvas { it.saveLayer(Rect(Offset.Zero, size), paint); drawContent(); it.restore() } }
+}
+
+@Composable
+fun ConfirmRemove(u: AptUnit, nav: Nav, close: () -> Unit) = Confirm(
+    "حذف ${u.name}",
+    if (u.isCommon) "شناسه‌ها و قبض‌های مشاع پاک می‌شوند و سهم‌های پرداخت‌نشدهٔ مشاع از بدهی واحدها کم می‌شود. بعداً از «ویرایش واحدها» می‌توانید دوباره اضافه‌اش کنید."
+    else "شناسه‌ها و همهٔ قبض‌های این واحد هم پاک می‌شوند و برگشت ندارد.",
+    "حذف", close,
+) { nav.update { if (u.isCommon) Engine.removeCommon(it) else Engine.removeUnit(it, u.id) } }
+
 /** همان رنگ و نشان جدول شناسه‌ها؛ کم‌رنگ یعنی هنوز شناسه ندارد، دورخط و علامت یعنی پرداخت‌نشده */
 @Composable
-private fun Pane(kind: IdKind, unit: AptUnit, status: Status?, modifier: Modifier, height: Dp) {
+private fun Pane(kind: IdKind, unit: AptUnit, status: Status?, tile: Dp) {
     val dark = LocalDark.current
     val box = MaterialTheme.colorScheme.surfaceContainerLow
     val on = status != null || unit.code(kind) != null
     val shape = RoundedCornerShape(7.dp)
     val alert = when (status) { Status.OVERDUE -> lateColor; Status.DUE -> dueColor; else -> null }
-    Box(modifier.height(height)) {
+    Box(Modifier.size(tile)) {
         Box(
             Modifier.fillMaxSize().background(if (on) kind.bg else kind.bg.copy(alpha = if (dark) .13f else .28f).compositeOver(box), shape)
                 .then(if (alert != null) Modifier.border(2.5.dp, alert, shape) else Modifier), Alignment.Center,
-        ) { Icon(kind.painter(), null, Modifier.fillMaxSize().padding(5.dp), tint = if (on) kind.ink else if (dark) kind.bg.copy(alpha = .55f) else kind.ink.copy(alpha = .33f)) }
+        ) { Icon(kind.painter(), null, Modifier.fillMaxSize().padding(4.dp), tint = if (on) kind.ink else if (dark) kind.bg.copy(alpha = .55f) else kind.ink.copy(alpha = .33f)) }
         if (alert != null) Box(Modifier.align(Alignment.TopEnd).offset(4.dp, (-6).dp).size(16.dp).background(alert, RoundedCornerShape(50)).border(1.5.dp, box, RoundedCornerShape(50)), Alignment.Center) {
             Canvas(Modifier.size(8.dp)) { drawLine(Color.White, Offset(size.width / 2, size.height * .08f), Offset(size.width / 2, size.height * .58f), 1.7.dp.toPx()); drawCircle(Color.White, 1.dp.toPx(), Offset(size.width / 2, size.height * .9f)) }
         }
@@ -257,7 +362,7 @@ fun UnitsScreen(s: AppState, nav: Nav) {
     var removing by remember { mutableStateOf<AptUnit?>(null) }
     Page("ویرایش واحدها", nav) {
         s.floors.forEach { f ->
-            val units = s.floorSides(f).let { it.first + it.second }
+            val units = s.floorCells(f).mapNotNull { it.unit }
             Panel {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("طبقهٔ ${Fa.digits("$f")}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -267,15 +372,20 @@ fun UnitsScreen(s: AppState, nav: Nav) {
                 }
                 units.forEach { u ->
                     Row(Modifier.fillMaxWidth().clickable { nav.go("edit:${u.id}") }, verticalAlignment = Alignment.CenterVertically) {
-                        Text(u.name + if (u.resident.isNotBlank()) "، ${u.resident}" else "", Modifier.weight(1f))
+                        Text(u.name + (if (u.no != null && u.nameNumber != u.no) " (${Fa.digits("${u.no}")})" else "") + if (u.resident.isNotBlank()) "، ${u.resident}" else "", Modifier.weight(1f))
                         IconButton({ removing = u }) { Icon(Icons.Rounded.Close, "حذف ${u.name}", tint = MaterialTheme.colorScheme.error) }
                     }
                 }
             }
         }
+        Panel {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("مشاع", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                if (s.commonHidden) TextButton({ nav.update(Engine::restoreCommon) }) { Text("افزودن مشاع") }
+                else IconButton({ removing = s.common }) { Icon(Icons.Rounded.Close, "حذف مشاع", tint = MaterialTheme.colorScheme.error) }
+            }
+        }
         Button({ nav.update(Engine::addFloor) }, Modifier.fillMaxWidth()) { Text("افزودن طبقه") }
     }
-    removing?.let { u ->
-        Confirm("حذف ${u.name}", "شناسه‌ها و همهٔ قبض‌های این واحد هم حذف می‌شوند.", "حذف واحد", { removing = null }) { nav.update { Engine.removeUnit(it, u.id) } }
-    }
+    removing?.let { ConfirmRemove(it, nav) { removing = null } }
 }

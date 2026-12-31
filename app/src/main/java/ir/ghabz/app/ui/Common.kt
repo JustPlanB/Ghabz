@@ -81,9 +81,9 @@ fun copy(c: Context, label: String, text: String) =
     c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, text))
 
 @Composable
-fun CopyRow(label: String, value: String, nav: Nav) {
+fun CopyRow(label: String, value: String, nav: Nav, modifier: Modifier = Modifier) {
     val c = LocalContext.current
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Hint(label)
             Text(value, style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Ltr))
